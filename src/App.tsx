@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -38,11 +38,14 @@ const FALLBACK_NUMBERS: RaffleNumber[] = Array.from({ length: 200 }, (_, i) => (
 }));
 
 export default function App() {
-  const [area, setArea] = useState<AppArea>('participant');
+  const [area, setArea] = useState<AppArea>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#admin' ? 'admin' : 'participant'
+  );
   const [lookupOpen, setLookupOpen] = useState(false);
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [redirectAuthError, setRedirectAuthError] = useState('');
 
   const [campaign, setCampaign] = useState<CampaignConfig>(DEFAULT_CAMPAIGN_CONFIG);
   const [cloudImages, setCloudImages] = useState<Partial<Record<CampaignImageId, CampaignImageDoc>>>({});
@@ -103,10 +106,23 @@ export default function App() {
     };
   }, []);
 
-  // 2. Auth readiness subscription
+  // 2. Auth readiness & redirect result subscription
   useEffect(() => {
+    getRedirectResult(auth).catch((err) => {
+      const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (code === 'auth/unauthorized-domain') {
+        setRedirectAuthError(
+          `O domínio "${host}" não está autorizado no Firebase Authentication. No Console do Firebase (projeto vernal-catfish-479910-d9), acesse Authentication → Configurações → Domínios autorizados e adicione "${host}".`
+        );
+      } else if (code) {
+        setRedirectAuthError(`Falha na autenticação com Google (${code}).`);
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      if (currentUser) setRedirectAuthError('');
       setAuthReady(true);
     });
     return unsub;
@@ -350,8 +366,14 @@ export default function App() {
               drawResult={drawResult}
               isConnected={isConnected}
               serverOffsetMs={serverOffsetMs}
+              initialAuthError={redirectAuthError}
               onOpenLiveScreen={() => setArea('live')}
-              onBackToPublic={() => setArea('participant')}
+              onBackToPublic={() => {
+                if (typeof window !== 'undefined' && window.location.hash === '#admin') {
+                  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                }
+                setArea('participant');
+              }}
             />
           )}
         </main>

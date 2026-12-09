@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -85,6 +86,7 @@ interface AdminPanelProps {
   drawResult: DrawResult | null;
   isConnected: boolean;
   serverOffsetMs: number;
+  initialAuthError?: string;
   onOpenLiveScreen: () => void;
   onBackToPublic: () => void;
 }
@@ -99,12 +101,19 @@ export function AdminPanel({
   drawResult,
   isConnected,
   serverOffsetMs,
+  initialAuthError = '',
   onOpenLiveScreen,
   onBackToPublic,
 }: AdminPanelProps) {
   const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState('');
+  const [authError, setAuthError] = useState(initialAuthError);
   const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (initialAuthError) {
+      setAuthError(initialAuthError);
+    }
+  }, [initialAuthError]);
 
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -265,15 +274,74 @@ export function AdminPanel({
     };
   }, [user, isAuthorizedAdmin]);
 
+  const formatAuthError = (err: unknown): string => {
+    const code =
+      typeof (err as { code?: unknown })?.code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (code === 'auth/unauthorized-domain') {
+      return `O domínio "${host}" ainda não está autorizado no Firebase Authentication. Acesse o Console do Firebase (projeto vernal-catfish-479910-d9) → Authentication → Configurações → Domínios autorizados e adicione: ${host}`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'O navegador bloqueou a janela pop-up do Google. Permita pop-ups para este site ou use o botão "Entrar via redirecionamento".';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'A janela de login com Google foi fechada antes da conclusão. Tente novamente.';
+    }
+    if (code === 'auth/operation-not-supported-in-this-environment') {
+      return 'Este ambiente não suporta pop-up de login. Use "Entrar via redirecionamento".';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Falha de conexão ao autenticar com o Google. Verifique sua internet e tente novamente.';
+    }
+    return code
+      ? `Não foi possível concluir o login com Google (${code}).`
+      : 'Não foi possível concluir o login com Google.';
+  };
+
   const handleGoogleLogin = async () => {
     setAuthError('');
     setAuthLoading(true);
     try {
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
-    } catch {
-      setAuthError('Login com Google cancelado ou bloqueado pelo navegador.');
+    } catch (err) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? (err as { code: string }).code
+          : '';
+      if (
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') &&
+        typeof window !== 'undefined' &&
+        window.self === window.top
+      ) {
+        try {
+          window.location.hash = 'admin';
+          await signInWithRedirect(auth, new GoogleAuthProvider());
+          return;
+        } catch (redirectErr) {
+          setAuthError(formatAuthError(redirectErr));
+        }
+      } else {
+        setAuthError(formatAuthError(err));
+      }
     } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleRedirectLogin = async () => {
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      if (typeof window !== 'undefined') {
+        window.location.hash = 'admin';
+      }
+      await signInWithRedirect(auth, new GoogleAuthProvider());
+    } catch (err) {
+      setAuthError(formatAuthError(err));
       setAuthLoading(false);
     }
   };
@@ -639,6 +707,14 @@ export function AdminPanel({
               className="w-full min-h-[48px] px-5 py-2.5 rounded-xl bg-[#D4AF37] text-[#0C2326] text-sm font-semibold hover:bg-[#C29E2B] transition-colors cursor-pointer disabled:opacity-50"
             >
               {authLoading ? 'Autenticando...' : 'Entrar com Google (Administrador)'}
+            </button>
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={handleGoogleRedirectLogin}
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-xs font-semibold text-[#0C2326] hover:bg-[#D4AF37]/40 cursor-pointer disabled:opacity-50"
+            >
+              Entrar via redirecionamento (se o pop-up estiver bloqueado)
             </button>
             <button
               type="button"
