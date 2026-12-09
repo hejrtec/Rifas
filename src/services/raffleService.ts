@@ -7,6 +7,7 @@ import {
   Timestamp,
   writeBatch,
 } from 'firebase/firestore';
+import { fetchApiJson } from '../lib/apiClient';
 import { DEFAULT_CAMPAIGN_CONFIG } from '../lib/defaultCampaign';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type {
@@ -22,9 +23,11 @@ import type {
 } from '../types/raffle';
 
 export async function fetchServerTimeMs(): Promise<number> {
-  const res = await fetch('/api/server-time');
-  if (!res.ok) throw new Error('Falha ao obter horário do servidor.');
-  const data = (await res.json()) as { serverTimeMs: number };
+  const data = await fetchApiJson<{ serverTimeMs: number }>(
+    '/api/server-time',
+    undefined,
+    'Falha ao obter horário do servidor.'
+  );
   return data.serverTimeMs;
 }
 
@@ -256,15 +259,24 @@ export async function reserveNumbersAtomic(params: {
   numbers: string[];
   existingAccessCode?: string;
 }): Promise<ReserveNumbersResult> {
-  const guardRes = await fetch('/api/guard/reserve', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const guardData = await guardRes.json();
-  if (!guardRes.ok) {
-    throw new Error(guardData.error || 'Não foi possível validar sua reserva.');
-  }
+  const guardData = await fetchApiJson<{
+    reservationId: string;
+    accessCode: string;
+    accessCodeHash: string;
+    lookupHash: string;
+    antiAbuseNonce: string;
+    fullNameNormalized: string;
+    whatsappNormalized: string;
+    serverTimeMs: number;
+  }>(
+    '/api/guard/reserve',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    'Não foi possível validar sua reserva.'
+  );
 
   const {
     reservationId,
@@ -275,16 +287,7 @@ export async function reserveNumbersAtomic(params: {
     fullNameNormalized,
     whatsappNormalized,
     serverTimeMs,
-  } = guardData as {
-    reservationId: string;
-    accessCode: string;
-    accessCodeHash: string;
-    lookupHash: string;
-    antiAbuseNonce: string;
-    fullNameNormalized: string;
-    whatsappNormalized: string;
-    serverTimeMs: number;
-  };
+  } = guardData;
 
   const reservedUntilMs = serverTimeMs + 48 * 60 * 60 * 1000;
   const reservedUntilTs = Timestamp.fromMillis(reservedUntilMs);
@@ -492,21 +495,19 @@ export async function lookupParticipantReservations(params: {
   whatsapp: string;
   accessCode: string;
 }): Promise<{ lookup: ParticipantLookup; accessCodeHash: string; serverTimeMs: number }> {
-  const guardRes = await fetch('/api/guard/lookup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const guardData = await guardRes.json();
-  if (!guardRes.ok) {
-    throw new Error(guardData.error || 'Não foi possível validar os dados da consulta.');
-  }
-
-  const { lookupHash, accessCodeHash, serverTimeMs } = guardData as {
+  const { lookupHash, accessCodeHash, serverTimeMs } = await fetchApiJson<{
     lookupHash: string;
     accessCodeHash: string;
     serverTimeMs: number;
-  };
+  }>(
+    '/api/guard/lookup',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    },
+    'Não foi possível validar os dados da consulta.'
+  );
 
   try {
     const snap = await getDocFromServer(doc(db, 'participantLookups', lookupHash));

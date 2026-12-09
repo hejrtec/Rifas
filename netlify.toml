@@ -1,0 +1,48 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["firebase-applet-config.json"]
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cross-Origin-Opener-Policy = "same-origin-allow-popups"
+
+[[redirects]]
+  from = "/api/server-time"
+  to = "/.netlify/functions/server-time"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/guard/reserve"
+  to = "/.netlify/functions/guard-reserve"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/guard/lookup"
+  to = "/.netlify/functions/guard-lookup"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/pix/payload"
+  to = "/.netlify/functions/pix-payload"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/admin/verify"
+  to = "/.netlify/functions/admin-verify"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

@@ -178,6 +178,8 @@ export function ParticipantView({
     setPaymentError('');
     setActiveReservation(null);
     setPaymentDeclaredDone(false);
+    setShowExistingCodeField(false);
+    setExistingAccessCode('');
     setCheckoutOpen(true);
   };
 
@@ -814,14 +816,22 @@ export function ParticipantView({
                     />
                   </div>
 
-                  <div>
+                  <div className="space-y-2">
+                    <p className="text-xs text-[#4A6569]">
+                      Um código de acesso individual será gerado automaticamente ao confirmar sua reserva.
+                    </p>
                     <button
                       type="button"
-                      onClick={() => setShowExistingCodeField((v) => !v)}
+                      onClick={() => {
+                        setShowExistingCodeField((v) => {
+                          if (v) setExistingAccessCode('');
+                          return !v;
+                        });
+                      }}
                       className="px-3 py-1.5 rounded-lg bg-[#D4AF37]/20 text-xs font-semibold text-[#0C2326] hover:bg-[#D4AF37]/35 cursor-pointer"
                     >
                       {showExistingCodeField
-                        ? 'Gerar novo código individual'
+                        ? 'Gerar novo código individual automaticamente'
                         : 'Já possui um código de acesso anterior? (opcional)'}
                     </button>
                     {showExistingCodeField && (

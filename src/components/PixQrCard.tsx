@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, QrCode } from 'lucide-react';
+import { fetchApiJson } from '../lib/apiClient';
 import { formatBRL } from '../lib/formatters';
 import type { PixKeyType } from '../types/raffle';
 
@@ -33,6 +34,7 @@ export function PixQrCard({
 }: PixQrCardProps) {
   const [brCode, setBrCode] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [pixError, setPixError] = useState('');
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -42,15 +44,20 @@ export function PixQrCard({
       if (!pixKey.trim()) {
         setBrCode('');
         setQrDataUrl('');
+        setPixError('');
         return;
       }
+      setPixError('');
       try {
-        const res = await fetch('/api/pix/payload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pixKey, merchantName, merchantCity, amount, txid }),
-        });
-        const data = await res.json();
+        const data = await fetchApiJson<{ payload: string }>(
+          '/api/pix/payload',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pixKey, merchantName, merchantCity, amount, txid }),
+          },
+          'Não foi possível gerar o QR Code Pix.'
+        );
         if (!active || !data.payload) return;
         setBrCode(data.payload);
         const url = await QRCode.toDataURL(data.payload, {
@@ -59,8 +66,16 @@ export function PixQrCard({
           color: { dark: '#07565F', light: '#FFFFFF' },
         });
         if (active) setQrDataUrl(url);
-      } catch {
-        // Fallback if offline
+      } catch (err) {
+        if (active) {
+          setBrCode('');
+          setQrDataUrl('');
+          setPixError(
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível gerar o QR Code Pix no momento.'
+          );
+        }
       }
     }
     build();
@@ -149,6 +164,11 @@ export function PixQrCard({
                 {copiedCode ? 'Código Pix copiado!' : 'Copiar código Pix Copia e Cola'}
               </button>
             </div>
+          )}
+          {pixError && (
+            <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              {pixError}
+            </p>
           )}
         </div>
       </div>
