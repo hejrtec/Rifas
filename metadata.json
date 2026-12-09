@@ -1,0 +1,6 @@
+{
+  "name": "Rifa Solidária – Ilê Ìṣọ̀kan",
+  "description": "Campanha solidária com grade interativa de 200 números, reserva de 48 horas, pagamento via Pix e apuração transparente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

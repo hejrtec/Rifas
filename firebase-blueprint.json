@@ -1,0 +1,235 @@
+{
+  "entities": {
+    "CampaignConfig": {
+      "title": "CampaignConfig",
+      "description": "Configuração pública da campanha da rifa solidária",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "purpose": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "subtitle": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "logoUrl": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "ticketPrice": { "type": "number" },
+        "pixKey": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "pixKeyType": { "type": "string", "enum": ["cpf", "cnpj", "email", "phone", "random"] },
+        "pixMerchantName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "pixMerchantCity": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "drawDateTimeIso": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "instagramHandle": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "instagramUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "regulationText": { "type": "string", "minLength": 0, "maxLength": 6000 },
+        "drawMethodText": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "prizes": { "type": "array" },
+        "demoMode": { "type": "boolean" },
+        "legalCompliance": { "type": "object" },
+        "campaignClosed": { "type": "boolean" },
+        "numbersInitialized": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByEmail": { "type": "string", "minLength": 0, "maxLength": 120 }
+      },
+      "required": [
+        "title",
+        "ticketPrice",
+        "pixKey",
+        "pixMerchantName",
+        "pixMerchantCity",
+        "prizes",
+        "demoMode",
+        "campaignClosed",
+        "numbersInitialized",
+        "updatedAt"
+      ]
+    },
+    "CampaignImage": {
+      "title": "CampaignImage",
+      "description": "Documento separado para armazenamento de imagem comprimida da logomarca ou prêmio",
+      "type": "object",
+      "properties": {
+        "imageId": { "type": "string", "enum": ["logo", "prize_1", "prize_2", "prize_3"] },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 450000 },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "byteSize": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByEmail": { "type": "string", "minLength": 0, "maxLength": 120 }
+      },
+      "required": ["imageId", "dataUrl", "mimeType", "width", "height", "byteSize", "updatedAt"]
+    },
+    "RaffleNumber": {
+      "title": "RaffleNumber",
+      "description": "Estado público de cada número de 001 a 200 sem dados pessoais",
+      "type": "object",
+      "properties": {
+        "number": { "type": "integer" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[0-9]{3}$" },
+        "status": {
+          "type": "string",
+          "enum": ["available", "reserved", "pending_review", "paid"]
+        },
+        "reservationId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reservedAt": { "type": "string", "format": "date-time" },
+        "reservedUntil": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["number", "code", "status", "updatedAt"]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Registro privado de reserva e pagamento manual (acesso restrito a administradores)",
+      "type": "object",
+      "properties": {
+        "reservationId": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numbers": { "type": "array" },
+        "fullName": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "fullNameNormalized": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "whatsappDisplay": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "whatsappNormalized": { "type": "string", "minLength": 10, "maxLength": 11, "pattern": "^[1-9][0-9]+$" },
+        "accessCodeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "paymentProofHash": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "lookupHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "antiAbuseNonce": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "totalAmount": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["reserved", "pending_review", "paid", "cancelled", "expired"]
+        },
+        "paymentDeclaredAt": { "type": "string", "format": "date-time" },
+        "confirmedAt": { "type": "string", "format": "date-time" },
+        "confirmedByUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "confirmedByEmail": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancelledByUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "cancelReason": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "reservedAt": { "type": "string", "format": "date-time" },
+        "reservedUntil": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reservationId",
+        "numbers",
+        "fullName",
+        "fullNameNormalized",
+        "whatsappDisplay",
+        "whatsappNormalized",
+        "accessCodeHash",
+        "lookupHash",
+        "antiAbuseNonce",
+        "totalAmount",
+        "status",
+        "reservedAt",
+        "reservedUntil",
+        "updatedAt"
+      ]
+    },
+    "ParticipantLookup": {
+      "title": "ParticipantLookup",
+      "description": "Índice seguro de consulta por hash SHA-256 de nome + WhatsApp + código individual",
+      "type": "object",
+      "properties": {
+        "lookupHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "accessCodeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "paymentProofHash": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "participantLabel": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "reservations": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lookupHash", "accessCodeHash", "participantLabel", "reservations", "updatedAt"]
+    },
+    "DrawResult": {
+      "title": "DrawResult",
+      "description": "Resultado oficial e imutável da apuração da rifa",
+      "type": "object",
+      "properties": {
+        "published": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "method": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "methodReference": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "winners": { "type": "array" },
+        "drawnAt": { "type": "string", "format": "date-time" },
+        "drawnByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "drawnByEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "rectificationNote": { "type": "string", "minLength": 0, "maxLength": 500 }
+      },
+      "required": ["published", "locked", "method", "winners", "drawnAt", "drawnByUid", "drawnByEmail"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Administradores autorizados por UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "createdAt"]
+    },
+    "AdminEmail": {
+      "title": "AdminEmail",
+      "description": "Contas Google autorizadas individualmente para administração",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "addedByEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "addedByEmail", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Registro imutável de confirmações, cancelamentos e atos administrativos",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "actorUid", "actorEmail", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/CampaignConfig" },
+      "description": "Configuração pública da campanha (documento 'main')"
+    },
+    "/campaignImages/{imageId}": {
+      "schema": { "$ref": "#/entities/CampaignImage" },
+      "description": "Documentos separados para imagens comprimidas da logomarca e dos 3 prêmios"
+    },
+    "/raffleNumbers/{numberCode}": {
+      "schema": { "$ref": "#/entities/RaffleNumber" },
+      "description": "Grade pública dos 200 números (001 a 200) sem dados pessoais"
+    },
+    "/reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Reservas privadas com nome e WhatsApp (leitura restrita a admins)"
+    },
+    "/participantLookups/{lookupHash}": {
+      "schema": { "$ref": "#/entities/ParticipantLookup" },
+      "description": "Documento único acessível apenas por hash exato de nome + WhatsApp + código individual"
+    },
+    "/drawResults/{resultId}": {
+      "schema": { "$ref": "#/entities/DrawResult" },
+      "description": "Resultados da apuração pública (sem telefones)"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Lista de administradores autorizados por UID"
+    },
+    "/adminEmails/{email}": {
+      "schema": { "$ref": "#/entities/AdminEmail" },
+      "description": "Lista de contas Google autorizadas individualmente como administradoras"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Logs imutáveis de auditoria administrativa"
+    }
+  }
+}

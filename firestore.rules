@@ -1,0 +1,488 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 120 &&
+        id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidNumberCode(code) {
+      return code is string && code.size() == 3 && code.matches('^[0-9]{3}$');
+    }
+
+    function isValidNumberList(nums) {
+      return nums is list &&
+        nums.size() >= 1 &&
+        nums.size() <= 10 &&
+        nums.toSet().size() == nums.size() &&
+        isValidNumberCode(nums[0]) &&
+        (nums.size() < 2 || isValidNumberCode(nums[1])) &&
+        (nums.size() < 3 || isValidNumberCode(nums[2])) &&
+        (nums.size() < 4 || isValidNumberCode(nums[3])) &&
+        (nums.size() < 5 || isValidNumberCode(nums[4])) &&
+        (nums.size() < 6 || isValidNumberCode(nums[5])) &&
+        (nums.size() < 7 || isValidNumberCode(nums[6])) &&
+        (nums.size() < 8 || isValidNumberCode(nums[7])) &&
+        (nums.size() < 9 || isValidNumberCode(nums[8])) &&
+        (nums.size() < 10 || isValidNumberCode(nums[9]));
+    }
+
+    function allNumbersLockedToReservation(nums, resId) {
+      return getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[0])).data.reservationId == resId &&
+        (nums.size() < 2 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[1])).data.reservationId == resId) &&
+        (nums.size() < 3 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[2])).data.reservationId == resId) &&
+        (nums.size() < 4 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[3])).data.reservationId == resId) &&
+        (nums.size() < 5 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[4])).data.reservationId == resId) &&
+        (nums.size() < 6 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[5])).data.reservationId == resId) &&
+        (nums.size() < 7 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[6])).data.reservationId == resId) &&
+        (nums.size() < 8 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[7])).data.reservationId == resId) &&
+        (nums.size() < 9 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[8])).data.reservationId == resId) &&
+        (nums.size() < 10 || getAfter(/databases/$(database)/documents/raffleNumbers/$(nums[9])).data.reservationId == resId);
+    }
+
+    function isValidSha256(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function hasValidAntiAbuseWork(resId, nonce) {
+      return nonce is string &&
+        nonce.size() >= 1 &&
+        nonce.size() <= 32 &&
+        nonce.matches('^[a-zA-Z0-9]+$') &&
+        hashing.sha256((resId + ':' + nonce).toUtf8()).toHexString().matches('^000.*');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'but.metabolismo.ufs@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrapAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email != null &&
+          request.auth.token.email_verified == true &&
+          exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower()))
+        )
+      );
+    }
+
+    function isValidPrizeItem(prize, expectedRank) {
+      return prize is map &&
+        prize.keys().hasAll(['rank', 'title', 'description', 'imageUrl']) &&
+        prize.keys().hasOnly(['rank', 'title', 'description', 'imageUrl']) &&
+        prize.rank == expectedRank &&
+        prize.title is string && prize.title.size() <= 200 &&
+        prize.description is string && prize.description.size() <= 1000 &&
+        prize.imageUrl is string && prize.imageUrl.size() <= 2000;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidCampaign(data) {
+      return data.keys().hasAll([
+          'title', 'ticketPrice', 'pixKey', 'pixMerchantName', 'pixMerchantCity',
+          'prizes', 'demoMode', 'campaignClosed', 'numbersInitialized', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'purpose', 'subtitle', 'logoUrl', 'ticketPrice', 'pixKey', 'pixKeyType',
+          'pixMerchantName', 'pixMerchantCity', 'drawDateTimeIso', 'instagramHandle',
+          'instagramUrl', 'regulationText', 'drawMethodText', 'prizes', 'demoMode',
+          'legalCompliance', 'campaignClosed', 'numbersInitialized', 'updatedAt', 'updatedByEmail'
+        ]) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        (!('purpose' in data) || (data.purpose is string && data.purpose.size() <= 500)) &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 500)) &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 2000)) &&
+        data.ticketPrice is number && data.ticketPrice > 0 && data.ticketPrice <= 10000 &&
+        data.pixKey is string && data.pixKey.size() <= 140 &&
+        (!('pixKeyType' in data) || data.pixKeyType in ['cpf', 'cnpj', 'email', 'phone', 'random']) &&
+        data.pixMerchantName is string && data.pixMerchantName.size() >= 1 && data.pixMerchantName.size() <= 40 &&
+        data.pixMerchantCity is string && data.pixMerchantCity.size() >= 1 && data.pixMerchantCity.size() <= 30 &&
+        (!('drawDateTimeIso' in data) || (data.drawDateTimeIso is string && data.drawDateTimeIso.size() <= 40)) &&
+        (!('instagramHandle' in data) || (data.instagramHandle is string && data.instagramHandle.size() <= 100)) &&
+        (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 500)) &&
+        (!('regulationText' in data) || (data.regulationText is string && data.regulationText.size() <= 6000)) &&
+        (!('drawMethodText' in data) || (data.drawMethodText is string && data.drawMethodText.size() <= 600)) &&
+        data.prizes is list && data.prizes.size() == 3 &&
+        isValidPrizeItem(data.prizes[0], 1) &&
+        isValidPrizeItem(data.prizes[1], 2) &&
+        isValidPrizeItem(data.prizes[2], 3) &&
+        data.demoMode is bool &&
+        (!('legalCompliance' in data) || data.legalCompliance is map) &&
+        data.campaignClosed is bool &&
+        data.numbersInitialized is bool &&
+        data.updatedAt is timestamp &&
+        (!('updatedByEmail' in data) || (data.updatedByEmail is string && data.updatedByEmail.size() <= 120));
+    }
+
+    function isValidCampaignImage(data) {
+      return data.keys().hasAll([
+          'imageId', 'dataUrl', 'mimeType', 'width', 'height', 'byteSize', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'imageId', 'dataUrl', 'mimeType', 'width', 'height', 'byteSize', 'updatedAt', 'updatedByEmail'
+        ]) &&
+        data.imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'] &&
+        data.dataUrl is string &&
+        data.dataUrl.size() >= 20 &&
+        data.dataUrl.size() <= 450000 &&
+        data.dataUrl.matches('^data:image\\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        data.mimeType is string && data.mimeType.size() >= 5 && data.mimeType.size() <= 40 &&
+        data.width is int && data.width > 0 && data.width <= 2000 &&
+        data.height is int && data.height > 0 && data.height <= 2000 &&
+        data.byteSize is int && data.byteSize > 0 && data.byteSize <= 450000 &&
+        data.updatedAt is timestamp &&
+        (!('updatedByEmail' in data) || (data.updatedByEmail is string && data.updatedByEmail.size() <= 120));
+    }
+
+    function isValidRaffleNumber(data) {
+      return data.keys().hasAll(['number', 'code', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['number', 'code', 'status', 'reservationId', 'reservedAt', 'reservedUntil', 'updatedAt']) &&
+        data.number is int && data.number >= 1 && data.number <= 200 &&
+        isValidNumberCode(data.code) &&
+        data.status in ['available', 'reserved', 'pending_review', 'paid'] &&
+        (!('reservationId' in data) || data.reservationId == null || isValidId(data.reservationId)) &&
+        (!('reservedAt' in data) || data.reservedAt == null || data.reservedAt is timestamp) &&
+        (!('reservedUntil' in data) || data.reservedUntil == null || data.reservedUntil is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll([
+          'reservationId', 'numbers', 'fullName', 'fullNameNormalized',
+          'whatsappDisplay', 'whatsappNormalized', 'accessCodeHash', 'lookupHash',
+          'antiAbuseNonce', 'totalAmount', 'status', 'reservedAt', 'reservedUntil', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'reservationId', 'numbers', 'fullName', 'fullNameNormalized',
+          'whatsappDisplay', 'whatsappNormalized', 'accessCodeHash', 'paymentProofHash',
+          'lookupHash', 'antiAbuseNonce', 'totalAmount', 'status', 'paymentDeclaredAt',
+          'confirmedAt', 'confirmedByUid', 'confirmedByEmail',
+          'cancelledAt', 'cancelledByUid', 'cancelReason',
+          'reservedAt', 'reservedUntil', 'updatedAt'
+        ]) &&
+        isValidId(data.reservationId) &&
+        isValidNumberList(data.numbers) &&
+        data.fullName is string && data.fullName.size() >= 5 && data.fullName.size() <= 120 &&
+        data.fullNameNormalized is string && data.fullNameNormalized.size() >= 5 && data.fullNameNormalized.size() <= 120 &&
+        data.fullNameNormalized.matches('^[a-z0-9]+( [a-z0-9]+)+$') &&
+        data.whatsappDisplay is string && data.whatsappDisplay.size() >= 8 && data.whatsappDisplay.size() <= 24 &&
+        data.whatsappNormalized is string && data.whatsappNormalized.size() >= 10 && data.whatsappNormalized.size() <= 11 &&
+        data.whatsappNormalized.matches('^[1-9][0-9]+$') &&
+        isValidSha256(data.accessCodeHash) &&
+        (!('paymentProofHash' in data) || data.paymentProofHash == null || isValidSha256(data.paymentProofHash)) &&
+        isValidSha256(data.lookupHash) &&
+        data.antiAbuseNonce is string && data.antiAbuseNonce.size() >= 1 && data.antiAbuseNonce.size() <= 32 &&
+        data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000 &&
+        data.status in ['reserved', 'pending_review', 'paid', 'cancelled', 'expired'] &&
+        (!('paymentDeclaredAt' in data) || data.paymentDeclaredAt == null || data.paymentDeclaredAt is timestamp) &&
+        (!('confirmedAt' in data) || data.confirmedAt == null || data.confirmedAt is timestamp) &&
+        (!('confirmedByUid' in data) || data.confirmedByUid == null || (data.confirmedByUid is string && data.confirmedByUid.size() <= 128)) &&
+        (!('confirmedByEmail' in data) || data.confirmedByEmail == null || (data.confirmedByEmail is string && data.confirmedByEmail.size() <= 120)) &&
+        (!('cancelledAt' in data) || data.cancelledAt == null || data.cancelledAt is timestamp) &&
+        (!('cancelledByUid' in data) || data.cancelledByUid == null || (data.cancelledByUid is string && data.cancelledByUid.size() <= 128)) &&
+        (!('cancelReason' in data) || data.cancelReason == null || (data.cancelReason is string && data.cancelReason.size() <= 300)) &&
+        data.reservedAt is timestamp &&
+        data.reservedUntil is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidParticipantLookup(data) {
+      return data.keys().hasAll(['lookupHash', 'accessCodeHash', 'participantLabel', 'reservations', 'updatedAt']) &&
+        data.keys().hasOnly(['lookupHash', 'accessCodeHash', 'paymentProofHash', 'participantLabel', 'reservations', 'updatedAt']) &&
+        isValidSha256(data.lookupHash) &&
+        isValidSha256(data.accessCodeHash) &&
+        (!('paymentProofHash' in data) || data.paymentProofHash == null || isValidSha256(data.paymentProofHash)) &&
+        data.participantLabel is string && data.participantLabel.size() >= 2 && data.participantLabel.size() <= 120 &&
+        data.reservations is list && data.reservations.size() >= 1 && data.reservations.size() <= 50 &&
+        data.reservations[0] is map &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDrawResult(data) {
+      return data.keys().hasAll(['published', 'locked', 'method', 'winners', 'drawnAt', 'drawnByUid', 'drawnByEmail']) &&
+        data.keys().hasOnly(['published', 'locked', 'method', 'methodReference', 'winners', 'drawnAt', 'drawnByUid', 'drawnByEmail', 'rectificationNote']) &&
+        data.published is bool &&
+        data.locked is bool &&
+        data.method is string && data.method.size() >= 3 && data.method.size() <= 200 &&
+        (!('methodReference' in data) || (data.methodReference is string && data.methodReference.size() <= 200)) &&
+        data.winners is list && data.winners.size() == 3 &&
+        data.winners[0] is map && data.winners[1] is map && data.winners[2] is map &&
+        data.drawnAt is timestamp &&
+        data.drawnByUid is string && data.drawnByUid.size() >= 1 && data.drawnByUid.size() <= 128 &&
+        data.drawnByEmail is string && data.drawnByEmail.size() >= 3 && data.drawnByEmail.size() <= 120 &&
+        (!('rectificationNote' in data) || (data.rectificationNote is string && data.rectificationNote.size() <= 500));
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminEmail(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'addedByEmail', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'name', 'role', 'addedByEmail', 'createdAt']) &&
+        isValidEmailId(data.email) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.role == 'admin' &&
+        data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['action', 'actorUid', 'actorEmail', 'targetId', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['action', 'actorUid', 'actorEmail', 'targetId', 'details', 'createdAt']) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 600 &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+
+    // Startup connection check document (read-only public ping)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Campaign config: public read, admin-only write
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId);
+      allow list: if true;
+      allow create: if isValidId(campaignId) && isValidCampaign(incoming()) && isAdmin() && incoming().updatedAt == request.time;
+      allow update: if isValidId(campaignId) && isValidCampaign(incoming()) && isAdmin() && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Separate documents for compressed campaign logo & prize images (no PII)
+    match /campaignImages/{imageId} {
+      allow get: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'];
+      allow list: if true;
+      allow create, update: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'] &&
+        isValidCampaignImage(incoming()) &&
+        isAdmin() &&
+        incoming().imageId == imageId &&
+        incoming().updatedAt == request.time;
+      allow delete: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'] && isAdmin();
+    }
+
+    // Public 200-number grid (NO PII)
+    match /raffleNumbers/{numberCode} {
+      allow get: if isValidNumberCode(numberCode);
+      allow list: if true;
+      allow create: if isValidNumberCode(numberCode) && isValidRaffleNumber(incoming()) && isAdmin() &&
+        incoming().code == numberCode && incoming().status == 'available' && incoming().updatedAt == request.time;
+      allow update: if isValidNumberCode(numberCode) && isValidRaffleNumber(incoming()) &&
+        incoming().number == existing().number && incoming().code == existing().code &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Verified Admin
+          isAdmin() ||
+          // Tier 2a: Participant atomically reserves an available (or expired >48h non-pending) number
+          (
+            incoming().status == 'reserved' &&
+            incoming().reservationId != null &&
+            incoming().reservedAt == request.time &&
+            incoming().reservedUntil >= request.time + duration.value(2875, 'm') &&
+            incoming().reservedUntil <= request.time + duration.value(2885, 'm') &&
+            (
+              existing().status == 'available' ||
+              (existing().status == 'reserved' && existing().reservedUntil != null && existing().reservedUntil < request.time)
+            ) &&
+            numberCode in getAfter(/databases/$(database)/documents/reservations/$(incoming().reservationId)).data.numbers &&
+            get(/databases/$(database)/documents/campaigns/main).data.campaignClosed == false
+          ) ||
+          // Tier 2b: Participant declares payment on their own active reservation
+          (
+            existing().status == 'reserved' &&
+            incoming().status == 'pending_review' &&
+            incoming().reservationId == existing().reservationId &&
+            incoming().reservedAt == existing().reservedAt &&
+            incoming().reservedUntil == existing().reservedUntil &&
+            getAfter(/databases/$(database)/documents/reservations/$(existing().reservationId)).data.status == 'pending_review'
+          ) ||
+          // Tier 2c: Release expired (>48h) reservation that has NOT declared payment
+          (
+            existing().status == 'reserved' &&
+            existing().reservedUntil != null &&
+            existing().reservedUntil < request.time &&
+            incoming().status == 'available' &&
+            incoming().reservationId == null &&
+            incoming().reservedAt == null &&
+            incoming().reservedUntil == null
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Private reservations (PII isolated: admin-only read/list; cryptographic proof for Tier 2a payment declaration)
+    match /reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(reservationId) && isValidReservation(incoming()) &&
+        incoming().reservationId == reservationId &&
+        incoming().status == 'reserved' &&
+        incoming().reservedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().reservedUntil >= request.time + duration.value(2875, 'm') &&
+        incoming().reservedUntil <= request.time + duration.value(2885, 'm') &&
+        hasValidAntiAbuseWork(reservationId, incoming().antiAbuseNonce) &&
+        (!('paymentProofHash' in incoming()) || incoming().paymentProofHash == null) &&
+        (!('paymentDeclaredAt' in incoming()) || incoming().paymentDeclaredAt == null) &&
+        (!('confirmedAt' in incoming()) || incoming().confirmedAt == null) &&
+        (!('cancelledAt' in incoming()) || incoming().cancelledAt == null) &&
+        get(/databases/$(database)/documents/campaigns/main).data.campaignClosed == false &&
+        allNumbersLockedToReservation(incoming().numbers, reservationId) &&
+        math.abs(incoming().totalAmount - (incoming().numbers.size() * get(/databases/$(database)/documents/campaigns/main).data.ticketPrice)) < 0.05;
+      allow update: if isValidId(reservationId) && isValidReservation(incoming()) &&
+        incoming().reservationId == existing().reservationId &&
+        incoming().numbers == existing().numbers &&
+        incoming().fullName == existing().fullName &&
+        incoming().fullNameNormalized == existing().fullNameNormalized &&
+        incoming().whatsappNormalized == existing().whatsappNormalized &&
+        incoming().accessCodeHash == existing().accessCodeHash &&
+        incoming().lookupHash == existing().lookupHash &&
+        incoming().antiAbuseNonce == existing().antiAbuseNonce &&
+        incoming().totalAmount == existing().totalAmount &&
+        incoming().reservedAt == existing().reservedAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Verified Admin confirms, cancels, or marks expired
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'confirmedAt', 'confirmedByUid', 'confirmedByEmail',
+              'cancelledAt', 'cancelledByUid', 'cancelReason', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2a: Participant declares payment ("Já realizei o pagamento") proving knowledge of accessCodeHash
+          (
+            existing().status == 'reserved' &&
+            incoming().status == 'pending_review' &&
+            incoming().paymentDeclaredAt == request.time &&
+            incoming().reservedUntil == existing().reservedUntil &&
+            incoming().paymentProofHash == existing().accessCodeHash &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentDeclaredAt', 'paymentProofHash', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2b: Auto-mark expired reservation (>48h without payment declared)
+          (
+            existing().status == 'reserved' &&
+            existing().reservedUntil < request.time &&
+            incoming().status == 'expired' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Secure single-doc participant lookup (NO list allowed, 256-bit SHA-256 key, proof check on update)
+    match /participantLookups/{lookupHash} {
+      allow get: if isValidSha256(lookupHash);
+      allow list: if false;
+      allow create: if isValidSha256(lookupHash) && isValidParticipantLookup(incoming()) &&
+        incoming().lookupHash == lookupHash &&
+        (!('paymentProofHash' in incoming()) || incoming().paymentProofHash == null) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidSha256(lookupHash) && isValidParticipantLookup(incoming()) &&
+        incoming().lookupHash == existing().lookupHash &&
+        incoming().accessCodeHash == existing().accessCodeHash &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reservations', 'paymentProofHash', 'updatedAt']) &&
+            incoming().paymentProofHash == existing().accessCodeHash &&
+            incoming().reservations.size() >= existing().reservations.size()
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Public official draw results (NO phone numbers)
+    match /drawResults/{resultId} {
+      allow get: if isValidId(resultId);
+      allow list: if true;
+      allow create: if isValidId(resultId) && isValidDrawResult(incoming()) && isAdmin() &&
+        incoming().drawnAt == request.time &&
+        incoming().drawnByUid == request.auth.uid;
+      allow update: if isValidId(resultId) && isValidDrawResult(incoming()) && isAdmin() &&
+        incoming().drawnByUid == request.auth.uid &&
+        (
+          existing().locked == false ||
+          ('rectificationNote' in incoming() && incoming().rectificationNote.size() >= 10)
+        );
+      allow delete: if false;
+    }
+
+    // Admin registry by UID (prevents privilege escalation)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidAdminUser(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        (isBootstrapAdmin() || isAdmin());
+      allow update: if isValidId(uid) && isValidAdminUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        isBootstrapAdmin();
+      allow delete: if isValidId(uid) && isBootstrapAdmin() && uid != request.auth.uid;
+    }
+
+    // Individually authorized Google admin emails (prevents privilege escalation)
+    match /adminEmails/{emailId} {
+      allow get: if isValidEmailId(emailId) && isSignedIn() && (
+        isAdmin() ||
+        (request.auth.token.email != null && request.auth.token.email_verified == true && request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isAdmin();
+      allow create, update: if isValidEmailId(emailId) && isValidAdminEmail(incoming()) && isAdmin() &&
+        incoming().email == emailId &&
+        incoming().createdAt == request.time;
+      allow delete: if isValidEmailId(emailId) && isAdmin() && emailId != 'but.metabolismo.ufs@gmail.com';
+    }
+
+    // Immutable audit trail
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
