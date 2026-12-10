@@ -48,10 +48,8 @@ export function formatPaidNumbersCommaList(paidCodes: string[]): string {
 }
 
 export function buildEligiblePaidNumbersCsv(paidCodes: string[]): string {
-  const lines = ['numero,status'];
-  for (const code of paidCodes) {
-    const clean = code.replace(/\D/g, '').padStart(3, '0');
-    lines.push(`${clean},paid`);
-  }
-  return lines.join('\r\n');
+  return paidCodes
+    .map((code) => code.replace(/\D/g, '').padStart(3, '0'))
+    .join('\r\n');
 }
+
