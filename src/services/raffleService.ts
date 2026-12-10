@@ -219,11 +219,88 @@ export async function initializeCampaignInCloud(admin: {
   }
 }
 
+interface ClearedReservationsSummary {
+  deletedReservations: number;
+  paidReservationsCount: number;
+  paidNumbersCount: number;
+  totalPaidRevenue: number;
+}
+
+async function clearAllReservationsAndLookupsFromServer(): Promise<ClearedReservationsSummary> {
+  let deletedReservations = 0;
+  let paidReservationsCount = 0;
+  let paidNumbersCount = 0;
+  let totalPaidRevenue = 0;
+
+  while (true) {
+    const snap = await getDocsFromServer(
+      query(collection(db, 'reservations'), limit(150))
+    );
+    if (snap.empty) break;
+
+    const batch = writeBatch(db);
+    const seenLookups = new Set<string>();
+
+    for (const resDoc of snap.docs) {
+      const data = resDoc.data() as Reservation;
+      deletedReservations += 1;
+      if (data.status === 'paid') {
+        paidReservationsCount += 1;
+        paidNumbersCount += Array.isArray(data.numbers) ? data.numbers.length : 0;
+        totalPaidRevenue += Number(data.totalAmount || 0);
+      }
+
+      batch.delete(resDoc.ref);
+      if (
+        typeof data.lookupHash === 'string' &&
+        /^[a-f0-9]{64}$/.test(data.lookupHash) &&
+        !seenLookups.has(data.lookupHash)
+      ) {
+        seenLookups.add(data.lookupHash);
+        batch.delete(doc(db, 'participantLookups', data.lookupHash));
+      }
+    }
+
+    await batch.commit();
+    if (snap.size < 150) break;
+  }
+
+  return {
+    deletedReservations,
+    paidReservationsCount,
+    paidNumbersCount,
+    totalPaidRevenue: Number(totalPaidRevenue.toFixed(2)),
+  };
+}
+
 export async function resetDemoNumbersInCloud(admin: {
   uid: string;
   email: string;
-}): Promise<void> {
+}): Promise<ClearedReservationsSummary> {
   try {
+    const campaignRef = doc(db, 'campaigns', 'main');
+    const drawRef = doc(db, 'drawResults', 'main');
+    const [campSnap, drawSnap] = await Promise.all([
+      getDocFromServer(campaignRef),
+      getDocFromServer(drawRef),
+    ]);
+
+    const existingConfig = campSnap.exists()
+      ? (campSnap.data() as CampaignConfig)
+      : DEFAULT_CAMPAIGN_CONFIG;
+
+    if (!existingConfig.demoMode) {
+      throw new Error(
+        'O reinício rápido de demonstração só está disponível no Modo Demonstração. Para iniciar uma nova rifa oficial, utilize "Iniciar nova rifa".'
+      );
+    }
+
+    const cleared = await clearAllReservationsAndLookupsFromServer();
+    const cleanCampaign = sanitizeCampaignPayload(
+      { ...existingConfig, campaignClosed: false },
+      true
+    );
+
     const batch = writeBatch(db);
     for (let i = 1; i <= 200; i++) {
       const code = String(i).padStart(3, '0');
@@ -238,18 +315,149 @@ export async function resetDemoNumbersInCloud(admin: {
         updatedAt: serverTimestamp(),
       });
     }
+
+    batch.set(campaignRef, {
+      ...cleanCampaign,
+      updatedAt: serverTimestamp(),
+      updatedByEmail: admin.email,
+    });
+
+    if (drawSnap.exists()) {
+      batch.delete(drawRef);
+    }
+
     const logRef = doc(collection(db, 'auditLogs'));
     batch.set(logRef, {
       action: 'DEMO_RESET',
       actorUid: admin.uid,
       actorEmail: admin.email,
       targetId: 'raffleNumbers',
-      details: 'Grade de 200 números reiniciada para demonstração.',
+      details: `Grade demo reiniciada: 200 números disponíveis, ${cleared.deletedReservations} reserva(s) e valores de demonstração zerados.`.slice(
+        0,
+        600
+      ),
       createdAt: serverTimestamp(),
     });
     await batch.commit();
+    return cleared;
   } catch (error) {
+    if (error instanceof Error && !error.message.includes('Missing or insufficient permissions')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'raffleNumbers');
+  }
+}
+
+export interface StartNewRaffleResult {
+  deletedReservations: number;
+  previousPaidNumbers: number;
+  previousConfirmedRevenue: number;
+  previousWinnersSummary: string;
+}
+
+export async function startNewRaffleInCloud(params: {
+  admin: { uid: string; email: string };
+  auditConfirmed: boolean;
+  nextTitle?: string;
+  nextPurpose?: string;
+}): Promise<StartNewRaffleResult> {
+  if (!params.auditConfirmed) {
+    throw new Error(
+      'Marque a confirmação de auditoria (OK na auditoria) antes de iniciar uma nova rifa.'
+    );
+  }
+
+  try {
+    const campaignRef = doc(db, 'campaigns', 'main');
+    const drawRef = doc(db, 'drawResults', 'main');
+    const [campSnap, drawSnap] = await Promise.all([
+      getDocFromServer(campaignRef),
+      getDocFromServer(drawRef),
+    ]);
+
+    if (!drawSnap.exists()) {
+      throw new Error(
+        'Para iniciar uma nova rifa, é necessário registrar primeiro os 3 números sorteados na aba Apuração e Resultados.'
+      );
+    }
+
+    const drawData = drawSnap.data() as DrawResult;
+    if (!drawData.published || !Array.isArray(drawData.winners) || drawData.winners.length !== 3) {
+      throw new Error(
+        'Para iniciar uma nova rifa, é necessário concluir primeiro a apuração oficial com os 3 números sorteados.'
+      );
+    }
+
+    const previousWinnersSummary = drawData.winners
+      .map((w) => `${w.rank}º=${w.winningNumber}`)
+      .join(', ');
+
+    const cleared = await clearAllReservationsAndLookupsFromServer();
+
+    const existingConfig = campSnap.exists()
+      ? (campSnap.data() as CampaignConfig)
+      : DEFAULT_CAMPAIGN_CONFIG;
+
+    const candidateConfig: CampaignConfig = {
+      ...existingConfig,
+      ...(params.nextTitle?.trim() ? { title: params.nextTitle.trim() } : {}),
+      ...(params.nextPurpose !== undefined ? { purpose: params.nextPurpose.trim() } : {}),
+      campaignClosed: false,
+      numbersInitialized: true,
+    };
+    const cleanCampaign = sanitizeCampaignPayload(candidateConfig, true);
+
+    const batch = writeBatch(db);
+    for (let i = 1; i <= 200; i++) {
+      const code = String(i).padStart(3, '0');
+      const numRef = doc(db, 'raffleNumbers', code);
+      batch.set(numRef, {
+        number: i,
+        code,
+        status: 'available',
+        reservationId: null,
+        reservedAt: null,
+        reservedUntil: null,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(campaignRef, {
+      ...cleanCampaign,
+      updatedAt: serverTimestamp(),
+      updatedByEmail: params.admin.email,
+    });
+
+    batch.delete(drawRef);
+
+    const logRef = doc(collection(db, 'auditLogs'));
+    const auditDetails = `Nova rifa iniciada após encerramento, OK na auditoria e apuração da anterior (${previousWinnersSummary}${drawData.methodReference ? ` · Ref.: ${drawData.methodReference}` : ''}). Zerados ${cleared.deletedReservations} registros, ${cleared.paidNumbersCount} número(s) pago(s) e R$ ${cleared.totalPaidRevenue.toFixed(2)} confirmados.`.slice(
+      0,
+      600
+    );
+
+    batch.set(logRef, {
+      action: 'NEW_RAFFLE_STARTED',
+      actorUid: params.admin.uid,
+      actorEmail: params.admin.email,
+      targetId: 'campaigns/main',
+      details: auditDetails,
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      deletedReservations: cleared.deletedReservations,
+      previousPaidNumbers: cleared.paidNumbersCount,
+      previousConfirmedRevenue: cleared.totalPaidRevenue,
+      previousWinnersSummary,
+    };
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('Missing or insufficient permissions')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, 'campaigns/main');
   }
 }
 

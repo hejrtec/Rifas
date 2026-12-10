@@ -138,4 +138,11 @@ export const SECURITY_TEST_SCENARIOS: SecurityScenario[] = [
     expected: 'PERMISSION_DENIED',
     description: 'Tentativa de registrar o mesmo número contemplado em duas ou mais premiações diferentes em /drawResults/main.',
   },
+  {
+    id: 19,
+    name: 'Non-Admin Delete on Reservations, Lookups, or Draw Results',
+    collection: '/reservations/res_test_01',
+    expected: 'PERMISSION_DENIED',
+    description: 'Participante ou não-admin tenta excluir reservas, lookups ou o resultado da apuração para apagar registros ou reiniciar a rifa.',
+  },
 ];

@@ -76,6 +76,7 @@ import {
   releaseExpiredReservations,
   resetDemoNumbersInCloud,
   revokeAdminEmail,
+  startNewRaffleInCloud,
   updateCampaignConfig,
   type PendingCampaignImageMap,
 } from '../services/raffleService';
@@ -183,6 +184,14 @@ export function AdminPanel({
     text: string;
   } | null>(null);
 
+  // New raffle cycle panel state
+  const [newRafflePanelOpen, setNewRafflePanelOpen] = useState(false);
+  const [auditOkChecked, setAuditOkChecked] = useState(false);
+  const [nextRaffleTitle, setNextRaffleTitle] = useState('');
+  const [nextRafflePurpose, setNextRafflePurpose] = useState('');
+  const [startingNewRaffle, setStartingNewRaffle] = useState(false);
+  const [newRaffleError, setNewRaffleError] = useState('');
+
   const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
 
   useEffect(() => {
@@ -206,8 +215,15 @@ export function AdminPanel({
       setWin1(drawResult.winners[0]?.winningNumber || '');
       setWin2(drawResult.winners[1]?.winningNumber || '');
       setWin3(drawResult.winners[2]?.winningNumber || '');
+    } else {
+      setDrawMethod(campaign.drawMethodText || 'Loteria Federal (3 últimos algarismos)');
+      setDrawMethodRef('');
+      setWin1('');
+      setWin2('');
+      setWin3('');
+      setRectificationNote('');
     }
-  }, [drawResult]);
+  }, [drawResult, campaign.drawMethodText]);
 
   // Verify Google user is an authorized admin (bootstrap OR admins/{uid} OR adminEmails/{email})
   useEffect(() => {
@@ -694,10 +710,80 @@ export function AdminPanel({
     };
   };
 
+  const currentCycleAuditLogs = useMemo(() => {
+    const resetIdx = auditLogs.findIndex(
+      (l) => l.action === 'NEW_RAFFLE_STARTED' || l.action === 'DEMO_RESET'
+    );
+    return resetIdx === -1 ? auditLogs : auditLogs.slice(0, resetIdx);
+  }, [auditLogs]);
+
   const latestConsolidationLog = useMemo(
-    () => auditLogs.find((l) => l.action === 'ELIGIBLE_LIST_CONSOLIDATED') || null,
-    [auditLogs]
+    () => currentCycleAuditLogs.find((l) => l.action === 'ELIGIBLE_LIST_CONSOLIDATED') || null,
+    [currentCycleAuditLogs]
   );
+
+  const clearLocalCycleUiState = () => {
+    setInspectNumberCode(null);
+    setResSearch('');
+    setResFilter('all');
+    setExtraPaidReservations({});
+    setEligibleReport(null);
+    setConsolidationFeedback(null);
+    setDrawFeedback(null);
+    setWin1('');
+    setWin2('');
+    setWin3('');
+    setDrawMethodRef('');
+    setRectificationNote('');
+  };
+
+  const handleOpenNewRafflePanel = () => {
+    setNewRaffleError('');
+    setAuditOkChecked(false);
+    setNextRaffleTitle(campaign.title);
+    setNextRafflePurpose(campaign.purpose || '');
+    setNewRafflePanelOpen(true);
+  };
+
+  const handleStartNewRaffle = async () => {
+    if (!user?.email) return;
+    setNewRaffleError('');
+    setActionBanner(null);
+
+    if (!drawResult?.published || drawResult.winners.length !== 3) {
+      setNewRaffleError(
+        'Registre primeiro os 3 números sorteados na aba Apuração e Resultados antes de iniciar uma nova rifa.'
+      );
+      return;
+    }
+    if (!auditOkChecked) {
+      setNewRaffleError(
+        'Marque a caixa de confirmação dando OK na auditoria antes de prosseguir.'
+      );
+      return;
+    }
+
+    setStartingNewRaffle(true);
+    try {
+      const result = await startNewRaffleInCloud({
+        admin: { uid: user.uid, email: user.email },
+        auditConfirmed: auditOkChecked,
+        nextTitle: nextRaffleTitle,
+        nextPurpose: nextRafflePurpose,
+      });
+      clearLocalCycleUiState();
+      setNewRafflePanelOpen(false);
+      setAuditOkChecked(false);
+      setActionBanner({
+        type: 'ok',
+        text: `Nova rifa iniciada com sucesso! Grade de 200 números disponível, ${result.deletedReservations} registro(s) de compradores, valores e apuração anterior (${result.previousWinnersSummary}) zerados com histórico preservado na Auditoria.`,
+      });
+    } catch (err) {
+      setNewRaffleError(extractFriendlyFirestoreError(err));
+    } finally {
+      setStartingNewRaffle(false);
+    }
+  };
 
   const loadEligibleNumbers = async () => {
     if (!user || !isAuthorizedAdmin) return;
@@ -1149,28 +1235,203 @@ export function AdminPanel({
                   Consulte rapidamente o titular de qualquer número reservado, em análise ou pago.
                 </p>
               </div>
-              {campaign.demoMode && campaign.numbersInitialized && (
-                <button
-                  type="button"
-                  disabled={busyActionId === 'reset-demo' || !isConnected}
-                  onClick={() =>
-                    runAction(
-                      'reset-demo',
-                      () =>
-                        resetDemoNumbersInCloud({
-                          uid: user.uid,
-                          email: user.email || '',
-                        }),
-                      'Grade de demonstração reiniciada com 200 números disponíveis.'
-                    )
-                  }
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#C29E2B] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Reiniciar grade demo
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {campaign.demoMode && campaign.numbersInitialized && (
+                  <button
+                    type="button"
+                    disabled={busyActionId === 'reset-demo' || startingNewRaffle || !isConnected}
+                    onClick={() =>
+                      runAction(
+                        'reset-demo',
+                        async () => {
+                          await resetDemoNumbersInCloud({
+                            uid: user.uid,
+                            email: user.email || '',
+                          });
+                          clearLocalCycleUiState();
+                        },
+                        'Grade demo, lista de compradores, reservas, valores e apuração de demonstração zerados com sucesso.'
+                      )
+                    }
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#D4AF37]/40 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Reiniciar grade demo
+                  </button>
+                )}
+
+                {campaign.numbersInitialized && (
+                  <button
+                    type="button"
+                    disabled={busyActionId !== null || startingNewRaffle || !isConnected}
+                    onClick={handleOpenNewRafflePanel}
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#C29E2B] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    Iniciar nova rifa
+                  </button>
+                )}
+              </div>
             </div>
+
+            {newRafflePanelOpen && (
+              <div className="border border-[#D4AF37] bg-[#D4AF37]/10 rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-display font-semibold text-[#0C2326]">
+                      Iniciar Nova Rifa (Encerramento da Campanha Atual)
+                    </h3>
+                    <p className="text-xs text-[#4A6569] mt-0.5">
+                      Zera os 200 números, a lista de compradores/reservas, os valores arrecadados e o resultado anterior, preservando todo o histórico na aba Auditoria.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div
+                    className={`rounded-xl border p-3.5 space-y-1.5 ${
+                      drawResult?.published && drawResult.winners?.length === 3
+                        ? 'bg-emerald-50 border-emerald-200'
+                        : 'bg-rose-50 border-rose-200'
+                    }`}
+                  >
+                    <p className="font-semibold text-[#0C2326] flex items-center gap-1.5">
+                      {drawResult?.published && drawResult.winners?.length === 3 ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                      )}
+                      1. Números sorteados registrados
+                    </p>
+                    {drawResult?.published && drawResult.winners?.length === 3 ? (
+                      <p className="text-emerald-900">
+                        Apuração concluída:{' '}
+                        <strong>
+                          {drawResult.winners.map((w) => `${w.rank}º: ${w.winningNumber}`).join(' · ')}
+                        </strong>
+                        {drawResult.methodReference ? ` (${drawResult.methodReference})` : ''}.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-rose-800">
+                          É obrigatório registrar os 3 números sorteados antes de iniciar uma nova rifa.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setTab('draw')}
+                          className="px-3 py-1.5 rounded-lg bg-[#D4AF37] text-[#0C2326] font-semibold cursor-pointer"
+                        >
+                          Ir para Apuração e Resultados
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5">
+                    <p className="font-semibold text-[#0C2326] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#07565F] shrink-0" />
+                      2. Auditoria e valores a zerar
+                    </p>
+                    <p className="text-[#4A6569]">
+                      Dados atuais: <strong>{reservations.length} reserva(s)</strong> ·{' '}
+                      <strong>{kpis.paid} pago(s)</strong> ·{' '}
+                      <strong>{formatBRL(kpis.totalConfirmedRevenue)}</strong> confirmados.
+                    </p>
+                    <p className="text-[#4A6569]">
+                      {latestConsolidationLog
+                        ? `Lista consolidada em ${latestConsolidationLog.createdAt ? formatDateTimeBR(latestConsolidationLog.createdAt.toDate()) : '-'}.`
+                        : 'Confira os registros na aba Auditoria antes de confirmar.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setTab('audit')}
+                      className="px-3 py-1.5 rounded-lg bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] font-semibold cursor-pointer"
+                    >
+                      Conferir aba Auditoria
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#0C2326] mb-1">
+                      Nome da nova rifa (opcional manter o atual)
+                    </label>
+                    <input
+                      type="text"
+                      value={nextRaffleTitle}
+                      onChange={(e) => setNextRaffleTitle(e.target.value)}
+                      maxLength={120}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#0C2326] mb-1">
+                      Finalidade / motivo da nova arrecadação
+                    </label>
+                    <input
+                      type="text"
+                      value={nextRafflePurpose}
+                      onChange={(e) => setNextRafflePurpose(e.target.value)}
+                      maxLength={500}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-[#0C2326] bg-white border border-slate-200 rounded-xl p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={auditOkChecked}
+                    onChange={(e) => setAuditOkChecked(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#07565F]"
+                  />
+                  <span>
+                    <strong>Dou OK na auditoria:</strong> confirmo que a rifa anterior foi encerrada, auditada e teve seus números sorteados registrados, autorizando zerar a grade de 200 números, compradores, reservas, valores e o resultado anterior para iniciar uma nova rifa.
+                  </span>
+                </label>
+
+                {newRaffleError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl px-3.5 py-2.5 text-xs border bg-rose-50 border-rose-200 text-rose-700 font-medium"
+                  >
+                    {newRaffleError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={
+                      !drawResult?.published ||
+                      drawResult.winners?.length !== 3 ||
+                      !auditOkChecked ||
+                      startingNewRaffle ||
+                      !isConnected
+                    }
+                    onClick={handleStartNewRaffle}
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#C29E2B] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${startingNewRaffle ? 'animate-spin' : ''}`} />
+                    {startingNewRaffle
+                      ? 'Zerando campanha anterior e iniciando nova rifa...'
+                      : 'Confirmar OK na auditoria e iniciar nova rifa'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={startingNewRaffle}
+                    onClick={() => {
+                      setNewRafflePanelOpen(false);
+                      setNewRaffleError('');
+                    }}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#D4AF37]/40 cursor-pointer disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
               {numbers.map((n) => {

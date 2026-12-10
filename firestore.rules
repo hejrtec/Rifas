@@ -422,7 +422,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
-      allow delete: if false;
+      allow delete: if isValidId(reservationId) && isAdmin();
     }
 
     // Secure single-doc participant lookup (NO list allowed, 256-bit SHA-256 key, proof check on update)
@@ -444,7 +444,7 @@ service cloud.firestore {
             incoming().reservations.size() >= existing().reservations.size()
           )
         );
-      allow delete: if false;
+      allow delete: if isValidSha256(lookupHash) && isAdmin();
     }
 
     // Public official draw results (NO phone numbers)
@@ -460,7 +460,7 @@ service cloud.firestore {
           existing().locked == false ||
           ('rectificationNote' in incoming() && incoming().rectificationNote.size() >= 10)
         );
-      allow delete: if false;
+      allow delete: if isValidId(resultId) && isAdmin();
     }
 
     // Admin registry by UID (prevents privilege escalation)
