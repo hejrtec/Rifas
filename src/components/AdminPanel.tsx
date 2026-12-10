@@ -19,9 +19,12 @@ import {
   AlertTriangle,
   Award,
   Ban,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Copy,
+  Download,
   ExternalLink,
   FileCheck2,
   History,
@@ -50,11 +53,24 @@ import {
   formatDateTimeBR,
   maskDisplayNameForLive,
 } from '../lib/formatters';
+import {
+  getNumberStatusLabel,
+  normalizeDrawCode,
+  validateAndBuildDrawWinners,
+} from '../lib/drawValidation';
+import {
+  buildEligiblePaidNumbersCsv,
+  formatPaidNumbersCommaList,
+  type EligibleNumbersReport,
+} from '../lib/eligibleNumbers';
 import { compressImageForFirestore } from '../lib/imageUtils';
 import {
   authorizeAdminEmail,
   cancelReservationAtomic,
   confirmPaymentAtomic,
+  consolidateEligibleNumbersList,
+  fetchEligiblePaidNumbersFromFirestore,
+  fetchReservationById,
   initializeCampaignInCloud,
   publishDrawResults,
   releaseExpiredReservations,
@@ -155,6 +171,17 @@ export function AdminPanel({
   const [win3, setWin3] = useState(drawResult?.winners?.[2]?.winningNumber || '');
   const [rectificationNote, setRectificationNote] = useState('');
   const [publishingDraw, setPublishingDraw] = useState(false);
+  const [drawFeedback, setDrawFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [extraPaidReservations, setExtraPaidReservations] = useState<Record<string, Reservation>>({});
+  const [eligibleReport, setEligibleReport] = useState<EligibleNumbersReport | null>(null);
+  const [loadingEligible, setLoadingEligible] = useState(false);
+  const [eligibleError, setEligibleError] = useState('');
+  const [copiedPaidList, setCopiedPaidList] = useState(false);
+  const [consolidatingList, setConsolidatingList] = useState(false);
+  const [consolidationFeedback, setConsolidationFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
 
@@ -580,82 +607,274 @@ export function AdminPanel({
     }
   };
 
-  const resolveWinnerForNumber = (code: string) => {
-    const clean = code.replace(/\D/g, '').padStart(3, '0');
-    const matchedRes = reservations.find(
-      (r) => r.status === 'paid' && r.numbers.includes(clean)
-    );
-    return {
-      code: clean,
-      matchedRes,
-      displayName: matchedRes ? maskDisplayNameForLive(matchedRes.fullName) : 'Número não pago / sem vínculo',
+  // Ensure any paid reservation referenced by draw numbers is loaded even if outside top-200 recent list
+  useEffect(() => {
+    if (!user || !isAuthorizedAdmin) return;
+    const candidateRawCodes = [
+      win1,
+      win2,
+      win3,
+      ...(drawResult?.winners?.map((w) => w.winningNumber) ?? []),
+    ];
+    const neededResIds = new Set<string>();
+    for (const raw of candidateRawCodes) {
+      const clean = normalizeDrawCode(raw);
+      if (!clean) continue;
+      const numDoc = numbers.find((n) => n.code === clean);
+      if (numDoc?.reservationId) {
+        const alreadyHave =
+          reservations.some((r) => r.reservationId === numDoc.reservationId) ||
+          Boolean(extraPaidReservations[numDoc.reservationId]);
+        if (!alreadyHave) {
+          neededResIds.add(numDoc.reservationId);
+        }
+      }
+    }
+    if (neededResIds.size === 0) return;
+
+    let active = true;
+    Promise.all(
+      Array.from(neededResIds).map(async (resId) => {
+        try {
+          return await fetchReservationById(resId);
+        } catch {
+          return null;
+        }
+      })
+    ).then((loaded) => {
+      if (!active) return;
+      const updates: Record<string, Reservation> = {};
+      for (const res of loaded) {
+        if (res) updates[res.reservationId] = res;
+      }
+      if (Object.keys(updates).length > 0) {
+        setExtraPaidReservations((prev) => ({ ...prev, ...updates }));
+      }
+    });
+    return () => {
+      active = false;
     };
+  }, [user, isAuthorizedAdmin, win1, win2, win3, drawResult, numbers, reservations, extraPaidReservations]);
+
+  const resolveWinnerForNumber = (rawCode: string) => {
+    const clean = normalizeDrawCode(rawCode);
+    if (!clean) {
+      return {
+        validCode: false,
+        code: '',
+        numDoc: null as RaffleNumber | null,
+        matchedRes: null as Reservation | null,
+        isPaid: false,
+        statusLabel: 'Informe um número entre 001 e 200',
+        displayName: '',
+      };
+    }
+
+    const numDoc = numbers.find((n) => n.code === clean) ?? null;
+    const matchedRes =
+      (numDoc?.reservationId
+        ? reservations.find((r) => r.reservationId === numDoc.reservationId) ??
+          extraPaidReservations[numDoc.reservationId]
+        : undefined) ??
+      reservations.find((r) => r.status === 'paid' && r.numbers.includes(clean)) ??
+      null;
+
+    const isPaid = Boolean(
+      numDoc?.status === 'paid' && matchedRes && matchedRes.status === 'paid'
+    );
+
+    return {
+      validCode: true,
+      code: clean,
+      numDoc,
+      matchedRes,
+      isPaid,
+      statusLabel: getNumberStatusLabel(numDoc?.status),
+      displayName: isPaid && matchedRes ? maskDisplayNameForLive(matchedRes.fullName) : '',
+    };
+  };
+
+  const latestConsolidationLog = useMemo(
+    () => auditLogs.find((l) => l.action === 'ELIGIBLE_LIST_CONSOLIDATED') || null,
+    [auditLogs]
+  );
+
+  const loadEligibleNumbers = async () => {
+    if (!user || !isAuthorizedAdmin) return;
+    setLoadingEligible(true);
+    setEligibleError('');
+    try {
+      const report = await fetchEligiblePaidNumbersFromFirestore();
+      setEligibleReport(report);
+    } catch (err) {
+      setEligibleError(extractFriendlyFirestoreError(err));
+    } finally {
+      setLoadingEligible(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== 'draw' || !user || !isAuthorizedAdmin || !isConnected) return;
+    let active = true;
+    setLoadingEligible(true);
+    setEligibleError('');
+    fetchEligiblePaidNumbersFromFirestore()
+      .then((report) => {
+        if (active) setEligibleReport(report);
+      })
+      .catch((err) => {
+        if (active) setEligibleError(extractFriendlyFirestoreError(err));
+      })
+      .finally(() => {
+        if (active) setLoadingEligible(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, user, isAuthorizedAdmin, isConnected]);
+
+  const handleCopyPaidNumbers = async () => {
+    if (!eligibleReport || eligibleReport.paidCodes.length === 0) return;
+    const formatted = formatPaidNumbersCommaList(eligibleReport.paidCodes);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(formatted);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = formatted;
+        textarea.setAttribute('readonly', 'true');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopiedPaidList(true);
+      setTimeout(() => setCopiedPaidList(false), 2500);
+    } catch {
+      setEligibleError('Não foi possível copiar automaticamente. Selecione a lista exibida abaixo.');
+    }
+  };
+
+  const handleExportPaidCsv = () => {
+    if (!eligibleReport || eligibleReport.paidCodes.length === 0) return;
+    const csv = buildEligiblePaidNumbersCsv(eligibleReport.paidCodes);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `numeros-elegiveis-apuracao-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleConsolidateEligibleList = async () => {
+    if (!user?.email) return;
+    setConsolidationFeedback(null);
+    setEligibleError('');
+    setConsolidatingList(true);
+    try {
+      const result = await consolidateEligibleNumbersList({
+        uid: user.uid,
+        email: user.email,
+      });
+      setEligibleReport(result.report);
+      setConsolidationFeedback({
+        type: 'ok',
+        text: `Lista definitiva consolidada em ${formatDateTimeBR(result.consolidatedAt)} (${result.report.totalPaid} número(s) pago(s) · Código: ${result.checksum}).`,
+      });
+    } catch (err) {
+      setConsolidationFeedback({
+        type: 'err',
+        text: extractFriendlyFirestoreError(err),
+      });
+    } finally {
+      setConsolidatingList(false);
+    }
   };
 
   const handlePublishDraw = async (e: FormEvent) => {
     e.preventDefault();
     if (!user?.email) return;
-    const codes = [win1, win2, win3].map((c) => c.replace(/\D/g, '').padStart(3, '0'));
-    if (codes.some((c) => Number(c) < 1 || Number(c) > 200)) {
-      setActionBanner({ type: 'err', text: 'Informe 3 números válidos entre 001 e 200.' });
+    setDrawFeedback(null);
+    setActionBanner(null);
+
+    if (drawMethod.trim().length < 3) {
+      const msg = 'Informe o método de apuração previsto no regulamento.';
+      setDrawFeedback({ type: 'err', text: msg });
+      setActionBanner({ type: 'err', text: msg });
       return;
     }
-    if (new Set(codes).size !== 3) {
-      setActionBanner({ type: 'err', text: 'Os 3 números contemplados devem ser distintos.' });
-      return;
-    }
+
     if (drawResult?.locked && rectificationNote.trim().length < 10) {
-      setActionBanner({
-        type: 'err',
-        text: 'Os resultados já estão bloqueados. Para retificar, informe uma justificativa formal (mínimo 10 caracteres).',
-      });
+      const msg =
+        'Os resultados já estão bloqueados. Para retificar, informe uma justificativa formal (mínimo 10 caracteres).';
+      setDrawFeedback({ type: 'err', text: msg });
+      setActionBanner({ type: 'err', text: msg });
+      return;
+    }
+
+    const r1 = resolveWinnerForNumber(win1);
+    const r2 = resolveWinnerForNumber(win2);
+    const r3 = resolveWinnerForNumber(win3);
+
+    let verifiedWinners;
+    try {
+      verifiedWinners = validateAndBuildDrawWinners([
+        {
+          rank: 1,
+          rawCode: win1,
+          prizeTitle: campaign.prizes[0].title || '1º Prêmio',
+          numberDoc: r1.numDoc,
+          reservationDoc: r1.matchedRes,
+        },
+        {
+          rank: 2,
+          rawCode: win2,
+          prizeTitle: campaign.prizes[1].title || '2º Prêmio',
+          numberDoc: r2.numDoc,
+          reservationDoc: r2.matchedRes,
+        },
+        {
+          rank: 3,
+          rawCode: win3,
+          prizeTitle: campaign.prizes[2].title || '3º Prêmio',
+          numberDoc: r3.numDoc,
+          reservationDoc: r3.matchedRes,
+        },
+      ]);
+    } catch (validationErr) {
+      const msg = extractFriendlyFirestoreError(validationErr);
+      setDrawFeedback({ type: 'err', text: msg });
+      setActionBanner({ type: 'err', text: msg });
       return;
     }
 
     setPublishingDraw(true);
-    setActionBanner(null);
     try {
-      const w1 = resolveWinnerForNumber(codes[0]);
-      const w2 = resolveWinnerForNumber(codes[1]);
-      const w3 = resolveWinnerForNumber(codes[2]);
-
       await publishDrawResults(
         {
           published: true,
           locked: true,
           method: drawMethod.trim(),
           methodReference: drawMethodRef.trim(),
-          winners: [
-            {
-              rank: 1,
-              prizeTitle: campaign.prizes[0].title || '1º Prêmio',
-              winningNumber: w1.code,
-              winnerDisplayName: w1.displayName,
-            },
-            {
-              rank: 2,
-              prizeTitle: campaign.prizes[1].title || '2º Prêmio',
-              winningNumber: w2.code,
-              winnerDisplayName: w2.displayName,
-            },
-            {
-              rank: 3,
-              prizeTitle: campaign.prizes[2].title || '3º Prêmio',
-              winningNumber: w3.code,
-              winnerDisplayName: w3.displayName,
-            },
-          ],
+          winners: verifiedWinners,
           ...(drawResult?.locked ? { rectificationNote: rectificationNote.trim() } : {}),
         },
         { uid: user.uid, email: user.email }
       );
       setRectificationNote('');
-      setActionBanner({
-        type: 'ok',
-        text: 'Resultados da apuração registrados e publicados permanentemente.',
-      });
+      const okMsg = 'Resultados da apuração registrados e publicados permanentemente no Firestore.';
+      setDrawFeedback({ type: 'ok', text: okMsg });
+      setActionBanner({ type: 'ok', text: okMsg });
     } catch (err) {
-      setActionBanner({ type: 'err', text: extractFriendlyFirestoreError(err) });
+      const msg = extractFriendlyFirestoreError(err);
+      setDrawFeedback({ type: 'err', text: msg });
+      setActionBanner({ type: 'err', text: msg });
     } finally {
       setPublishingDraw(false);
     }
@@ -1967,7 +2186,168 @@ export function AdminPanel({
 
       {/* TAB 5: DRAW RESULTS */}
       {tab === 'draw' && (
-        <form onSubmit={handlePublishDraw} className="space-y-6">
+        <div className="space-y-6">
+          <section className="border border-slate-200 rounded-2xl p-5 sm:p-6 bg-white space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-display font-semibold text-[#0C2326]">
+                  Números elegíveis para apuração
+                </h2>
+                <p className="text-xs text-[#4A6569] mt-0.5">
+                  Consulta direta ao Firestore considerando exclusivamente números e reservas com status pago (sem nomes, telefones ou dados pessoais).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingEligible || !isConnected}
+                onClick={loadEligibleNumbers}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#D4AF37]/40 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingEligible ? 'animate-spin' : ''}`} />
+                {loadingEligible ? 'Consultando Firestore...' : 'Atualizar consulta'}
+              </button>
+            </div>
+
+            {eligibleError && (
+              <div
+                role="alert"
+                className="rounded-xl px-4 py-3 text-xs border bg-rose-50 border-rose-200 text-rose-700 font-medium"
+              >
+                {eligibleError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="border border-emerald-200 bg-emerald-50/70 rounded-xl p-4">
+                <p className="text-xs font-medium text-emerald-900">
+                  Quantidade total de números pagos
+                </p>
+                <p className="text-2xl font-display font-bold text-[#0C2326] mt-1 tabular-nums">
+                  {eligibleReport ? eligibleReport.totalPaid : '—'}
+                </p>
+              </div>
+              <div className="border border-slate-200 bg-[#F8FAFB] rounded-xl p-4">
+                <p className="text-xs font-medium text-[#4A6569]">
+                  Quantidade de números não pagos
+                </p>
+                <p className="text-2xl font-display font-bold text-[#0C2326] mt-1 tabular-nums">
+                  {eligibleReport ? eligibleReport.totalUnpaid : '—'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#0C2326]">
+                  Lista completa dos números com pagamento confirmado
+                </p>
+                {eligibleReport && (
+                  <span className="text-[11px] text-[#4A6569] tabular-nums">
+                    Última consulta direta: {formatDateTimeBR(new Date(eligibleReport.checkedAtIso))}
+                  </span>
+                )}
+              </div>
+
+              {loadingEligible && !eligibleReport ? (
+                <p className="text-xs text-[#4A6569] bg-[#F8FAFB] border border-slate-200 rounded-xl p-4">
+                  Consultando números e reservas confirmadas diretamente no Firestore...
+                </p>
+              ) : eligibleReport && eligibleReport.paidCodes.length > 0 ? (
+                <div className="border border-slate-200 rounded-xl bg-[#F8FAFB] p-4 space-y-3">
+                  <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto">
+                    {eligibleReport.paidCodes.map((code) => (
+                      <span
+                        key={code}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[#0C2326] font-mono text-xs font-semibold tabular-nums"
+                      >
+                        {code}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-xs font-mono text-[#4A6569] break-words pt-2 border-t border-slate-200 select-all">
+                    {formatPaidNumbersCommaList(eligibleReport.paidCodes)}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-[#4A6569] bg-[#F8FAFB] border border-slate-200 rounded-xl p-4">
+                  Nenhum número com pagamento confirmado encontrado no Firestore até o momento.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={!eligibleReport || eligibleReport.paidCodes.length === 0 || loadingEligible}
+                onClick={handleCopyPaidNumbers}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#C29E2B] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {copiedPaidList ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {copiedPaidList ? 'Números copiados!' : 'Copiar números pagos'}
+              </button>
+
+              <button
+                type="button"
+                disabled={!eligibleReport || eligibleReport.paidCodes.length === 0 || loadingEligible}
+                onClick={handleExportPaidCsv}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#D4AF37]/40 inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                Exportar números pagos em CSV
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  !campaign.campaignClosed ||
+                  consolidatingList ||
+                  loadingEligible ||
+                  !isConnected
+                }
+                onClick={handleConsolidateEligibleList}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#C29E2B] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {consolidatingList ? 'Consolidando...' : 'Consolidar lista definitiva'}
+              </button>
+            </div>
+
+            {!campaign.campaignClosed && (
+              <p className="text-xs text-[#4A6569] bg-amber-50/80 border border-amber-200 rounded-xl px-3.5 py-2.5">
+                Para habilitar a consolidação definitiva para auditoria, encerre primeiro a campanha na aba{' '}
+                <strong>Configurações</strong> (campo <em>&quot;Encerrar participações da campanha&quot;</em>).
+              </p>
+            )}
+
+            {consolidationFeedback && (
+              <div
+                role="alert"
+                className={`rounded-xl px-4 py-3 text-xs border font-medium ${
+                  consolidationFeedback.type === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                {consolidationFeedback.text}
+              </div>
+            )}
+
+            {latestConsolidationLog && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-xs space-y-1">
+                <p className="font-semibold text-emerald-900 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  Última consolidação auditada registrada em{' '}
+                  {latestConsolidationLog.createdAt
+                    ? formatDateTimeBR(latestConsolidationLog.createdAt.toDate())
+                    : '-'}
+                </p>
+                <p className="text-[#0C2326]">{latestConsolidationLog.details}</p>
+                <p className="text-[#4A6569]">Responsável: {latestConsolidationLog.actorEmail}</p>
+              </div>
+            )}
+          </section>
+
+          <form onSubmit={handlePublishDraw} className="space-y-6">
           <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 bg-white space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -2017,39 +2397,99 @@ export function AdminPanel({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[
-                { rank: 1, val: win1, setVal: setWin1, prize: campaign.prizes[0] },
-                { rank: 2, val: win2, setVal: setWin2, prize: campaign.prizes[1] },
-                { rank: 3, val: win3, setVal: setWin3, prize: campaign.prizes[2] },
-              ].map((slot) => {
-                const preview = slot.val ? resolveWinnerForNumber(slot.val) : null;
-                return (
-                  <div
-                    key={slot.rank}
-                    className="border border-slate-200 rounded-xl p-4 bg-[#F8FAFB] space-y-2.5"
-                  >
-                    <p className="text-xs font-semibold text-[#9A7B16]">
-                      {slot.rank}º Prêmio — {slot.prize.title || `${slot.rank}º Prêmio`}
-                    </p>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={3}
-                      required
-                      value={slot.val}
-                      onChange={(e) => slot.setVal(e.target.value.replace(/\D/g, ''))}
-                      placeholder="Ex.: 042"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white font-mono text-lg font-bold text-center tabular-nums"
-                    />
-                    {preview && (
-                      <p className="text-xs text-[#4A6569]">
-                        Titular (exibição Live):{' '}
-                        <strong className="text-[#0C2326]">{preview.displayName}</strong>
+              {(() => {
+                const slots = [
+                  { rank: 1 as const, val: win1, setVal: setWin1, prize: campaign.prizes[0] },
+                  { rank: 2 as const, val: win2, setVal: setWin2, prize: campaign.prizes[1] },
+                  { rank: 3 as const, val: win3, setVal: setWin3, prize: campaign.prizes[2] },
+                ];
+                const normalizedList = slots.map((s) => normalizeDrawCode(s.val));
+
+                return slots.map((slot, idx) => {
+                  const preview = slot.val ? resolveWinnerForNumber(slot.val) : null;
+                  const cleanCode = normalizedList[idx];
+                  const isDuplicate =
+                    cleanCode !== null &&
+                    normalizedList.filter((c) => c === cleanCode).length > 1;
+
+                  return (
+                    <div
+                      key={slot.rank}
+                      className="border border-slate-200 rounded-xl p-4 bg-[#F8FAFB] space-y-3"
+                    >
+                      <p className="text-xs font-semibold text-[#9A7B16]">
+                        {slot.rank}º Prêmio — {slot.prize.title || `${slot.rank}º Prêmio`}
                       </p>
-                    )}
-                  </div>
-                );
-              })}
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={3}
+                        required
+                        value={slot.val}
+                        onChange={(e) => {
+                          setDrawFeedback(null);
+                          slot.setVal(e.target.value.replace(/\D/g, ''));
+                        }}
+                        placeholder="Ex.: 042"
+                        className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white font-mono text-lg font-bold text-center tabular-nums"
+                      />
+
+                      {preview && !preview.validCode && (
+                        <p className="text-xs text-rose-700 font-medium">
+                          {preview.statusLabel}
+                        </p>
+                      )}
+
+                      {isDuplicate && (
+                        <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
+                          Número {cleanCode} repetido em outra premiação. Escolha um número distinto.
+                        </p>
+                      )}
+
+                      {preview && preview.validCode && !preview.isPaid && (
+                        <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-1">
+                          <p className="font-semibold">Pagamento não confirmado</p>
+                          <p>Status atual: {preview.statusLabel}</p>
+                          {preview.matchedRes && (
+                            <p className="text-[#0C2326]">
+                              Titular da reserva: {preview.matchedRes.fullName}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {preview && preview.validCode && preview.isPaid && preview.matchedRes && (
+                        <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-lg p-3 space-y-1.5">
+                          <p className="font-semibold text-emerald-800 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            Pagamento confirmado
+                          </p>
+                          <p className="text-[#0C2326]">
+                            <span className="text-[#4A6569]">Ganhador (privado): </span>
+                            <strong>{preview.matchedRes.fullName}</strong>
+                          </p>
+                          <p className="text-[#0C2326]">
+                            <span className="text-[#4A6569]">WhatsApp: </span>
+                            <a
+                              href={`https://wa.me/55${preview.matchedRes.whatsappNormalized}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-mono font-semibold text-[#07565F] hover:underline inline-flex items-center gap-1"
+                            >
+                              {preview.matchedRes.whatsappDisplay}
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </p>
+                          <p className="text-[#4A6569] pt-1 border-t border-emerald-200/70">
+                            Exibição pública / Live:{' '}
+                            <strong className="text-[#0C2326]">{preview.displayName}</strong>
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             {drawResult?.locked && (
@@ -2071,6 +2511,19 @@ export function AdminPanel({
               </div>
             )}
 
+            {drawFeedback && (
+              <div
+                role="alert"
+                className={`rounded-xl px-4 py-3 text-xs sm:text-sm border font-medium ${
+                  drawFeedback.type === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                {drawFeedback.text}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={publishingDraw || !isConnected}
@@ -2078,13 +2531,69 @@ export function AdminPanel({
             >
               <FileCheck2 className="w-4 h-4" />
               {publishingDraw
-                ? 'Registrando...'
+                ? 'Validando e registrando...'
                 : drawResult?.locked
                   ? 'Registrar Retificação Auditada'
                   : 'Registrar e Divulgar Resultados'}
             </button>
           </div>
+
+          {drawResult?.published && (
+            <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 bg-white space-y-4">
+              <div>
+                <h3 className="text-base font-display font-semibold text-[#0C2326]">
+                  Ganhadores Registrados (Contato Privado Exclusivo da Administração)
+                </h3>
+                <p className="text-xs text-[#4A6569] mt-0.5">
+                  Na página pública e na tela Live são exibidos apenas o número contemplado e o nome resumido. Nome completo e WhatsApp permanecem restritos a este painel.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {drawResult.winners.map((w) => {
+                  const info = resolveWinnerForNumber(w.winningNumber);
+                  return (
+                    <div
+                      key={w.rank}
+                      className="border border-slate-200 rounded-xl p-4 bg-[#F8FAFB] space-y-1.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#9A7B16]">{w.rank}º Prêmio</span>
+                        <span className="px-2.5 py-0.5 rounded-lg bg-[#07565F] text-white font-mono font-bold tabular-nums">
+                          {w.winningNumber}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-[#0C2326]">{w.prizeTitle}</p>
+                      <p className="text-[#0C2326]">
+                        <span className="text-[#4A6569]">Nome completo: </span>
+                        <strong>{info.matchedRes?.fullName || 'Carregando...'}</strong>
+                      </p>
+                      <p className="text-[#0C2326]">
+                        <span className="text-[#4A6569]">WhatsApp: </span>
+                        {info.matchedRes ? (
+                          <a
+                            href={`https://wa.me/55${info.matchedRes.whatsappNormalized}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-mono font-semibold text-[#07565F] hover:underline inline-flex items-center gap-1"
+                          >
+                            {info.matchedRes.whatsappDisplay}
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          'Carregando...'
+                        )}
+                      </p>
+                      <p className="text-[#4A6569] pt-1 border-t border-slate-200">
+                        Exibido no site/Live: <strong className="text-[#0C2326]">{w.winnerDisplayName}</strong>
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </form>
+        </div>
       )}
 
       {/* TAB 6: AUDIT LOGS */}

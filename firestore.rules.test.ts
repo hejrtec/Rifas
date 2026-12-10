@@ -124,4 +124,18 @@ export const SECURITY_TEST_SCENARIOS: SecurityScenario[] = [
     expected: 'PERMISSION_DENIED',
     description: 'Não-admin tenta substituir ou excluir a logomarca ou fotos dos prêmios em /campaignImages.',
   },
+  {
+    id: 17,
+    name: 'Unpaid Number Registered in Draw Results',
+    collection: '/drawResults/main',
+    expected: 'PERMISSION_DENIED',
+    description: 'Tentativa de registrar em /drawResults/main um número cujo status em /raffleNumbers não é "paid".',
+  },
+  {
+    id: 18,
+    name: 'Duplicate Winning Number Across Draw Prizes',
+    collection: '/drawResults/main',
+    expected: 'PERMISSION_DENIED',
+    description: 'Tentativa de registrar o mesmo número contemplado em duas ou mais premiações diferentes em /drawResults/main.',
+  },
 ];

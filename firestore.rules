@@ -225,6 +225,17 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDrawWinner(item) {
+      return item is map &&
+        item.keys().hasAll(['rank', 'prizeTitle', 'winningNumber', 'winnerDisplayName']) &&
+        item.keys().hasOnly(['rank', 'prizeTitle', 'winningNumber', 'winnerDisplayName']) &&
+        item.rank in [1, 2, 3] &&
+        item.prizeTitle is string && item.prizeTitle.size() >= 1 && item.prizeTitle.size() <= 200 &&
+        isValidNumberCode(item.winningNumber) &&
+        item.winnerDisplayName is string && item.winnerDisplayName.size() >= 2 && item.winnerDisplayName.size() <= 120 &&
+        get(/databases/$(database)/documents/raffleNumbers/$(item.winningNumber)).data.status == 'paid';
+    }
+
     function isValidDrawResult(data) {
       return data.keys().hasAll(['published', 'locked', 'method', 'winners', 'drawnAt', 'drawnByUid', 'drawnByEmail']) &&
         data.keys().hasOnly(['published', 'locked', 'method', 'methodReference', 'winners', 'drawnAt', 'drawnByUid', 'drawnByEmail', 'rectificationNote']) &&
@@ -233,7 +244,12 @@ service cloud.firestore {
         data.method is string && data.method.size() >= 3 && data.method.size() <= 200 &&
         (!('methodReference' in data) || (data.methodReference is string && data.methodReference.size() <= 200)) &&
         data.winners is list && data.winners.size() == 3 &&
-        data.winners[0] is map && data.winners[1] is map && data.winners[2] is map &&
+        isValidDrawWinner(data.winners[0]) &&
+        isValidDrawWinner(data.winners[1]) &&
+        isValidDrawWinner(data.winners[2]) &&
+        data.winners[0].winningNumber != data.winners[1].winningNumber &&
+        data.winners[0].winningNumber != data.winners[2].winningNumber &&
+        data.winners[1].winningNumber != data.winners[2].winningNumber &&
         data.drawnAt is timestamp &&
         data.drawnByUid is string && data.drawnByUid.size() >= 1 && data.drawnByUid.size() <= 128 &&
         data.drawnByEmail is string && data.drawnByEmail.size() >= 3 && data.drawnByEmail.size() <= 120 &&

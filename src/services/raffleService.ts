@@ -1,14 +1,25 @@
 import {
+  addDoc,
   collection,
   doc,
   getDocFromServer,
+  getDocsFromServer,
+  limit,
+  query,
   runTransaction,
   serverTimestamp,
   Timestamp,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { fetchApiJson } from '../lib/apiClient';
 import { DEFAULT_CAMPAIGN_CONFIG } from '../lib/defaultCampaign';
+import { validateAndBuildDrawWinners } from '../lib/drawValidation';
+import {
+  extractVerifiedPaidCodes,
+  formatPaidNumbersCommaList,
+  type EligibleNumbersReport,
+} from '../lib/eligibleNumbers';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type {
   CampaignConfig,
@@ -887,14 +898,132 @@ export async function revokeAdminEmail(
   }
 }
 
+export async function fetchReservationById(reservationId: string): Promise<Reservation | null> {
+  if (!reservationId) return null;
+  const snap = await getDocFromServer(doc(db, 'reservations', reservationId));
+  return snap.exists() ? (snap.data() as Reservation) : null;
+}
+
+export async function fetchEligiblePaidNumbersFromFirestore(): Promise<EligibleNumbersReport> {
+  try {
+    const [paidNumbersSnap, paidReservationsSnap] = await Promise.all([
+      getDocsFromServer(
+        query(collection(db, 'raffleNumbers'), where('status', '==', 'paid'), limit(200))
+      ),
+      getDocsFromServer(
+        query(collection(db, 'reservations'), where('status', '==', 'paid'), limit(200))
+      ),
+    ]);
+
+    const paidNumbers = paidNumbersSnap.docs.map((d) => d.data() as RaffleNumber);
+    const paidReservations = paidReservationsSnap.docs.map((d) => d.data() as Reservation);
+    return extractVerifiedPaidCodes(paidNumbers, paidReservations, 200);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'raffleNumbers/paid');
+  }
+}
+
+async function computeShortSha256(text: string): Promise<string> {
+  if (typeof globalThis.crypto?.subtle !== 'undefined') {
+    const encoded = new TextEncoder().encode(text);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 12);
+  }
+  return `len${text.length}`;
+}
+
+export async function consolidateEligibleNumbersList(admin: {
+  uid: string;
+  email: string;
+}): Promise<{ report: EligibleNumbersReport; consolidatedAt: Date; checksum: string }> {
+  try {
+    const campaignSnap = await getDocFromServer(doc(db, 'campaigns', 'main'));
+    if (!campaignSnap.exists() || !campaignSnap.data()?.campaignClosed) {
+      throw new Error(
+        'Para consolidar a lista definitiva, encerre primeiro as participações da campanha na aba Configurações.'
+      );
+    }
+
+    const report = await fetchEligiblePaidNumbersFromFirestore();
+    const commaList = formatPaidNumbersCommaList(report.paidCodes);
+    const checksum = await computeShortSha256(commaList);
+
+    const logRef = await addDoc(collection(db, 'auditLogs'), {
+      action: 'ELIGIBLE_LIST_CONSOLIDATED',
+      actorUid: admin.uid,
+      actorEmail: admin.email,
+      targetId: 'campaigns/main',
+      details: `Lista definitiva de números elegíveis consolidada após encerramento da campanha: ${report.totalPaid} pago(s), ${report.totalUnpaid} não pago(s) · Código de integridade: ${checksum}.`,
+      createdAt: serverTimestamp(),
+    });
+
+    const savedSnap = await getDocFromServer(logRef).catch(() => null);
+    const savedAt = savedSnap?.exists() && savedSnap.data()?.createdAt
+      ? (savedSnap.data().createdAt as Timestamp).toDate()
+      : new Date();
+
+    return {
+      report,
+      consolidatedAt: savedAt,
+      checksum,
+    };
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('Missing or insufficient permissions')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, 'auditLogs');
+  }
+}
+
 export async function publishDrawResults(
   draw: Omit<DrawResult, 'drawnAt' | 'drawnByUid' | 'drawnByEmail'>,
   admin: { uid: string; email: string }
 ): Promise<void> {
   try {
+    const numberSnaps = await Promise.all(
+      draw.winners.map((w) => getDocFromServer(doc(db, 'raffleNumbers', w.winningNumber)))
+    );
+    const numberDocs = numberSnaps.map((s) => (s.exists() ? (s.data() as RaffleNumber) : null));
+
+    const reservationDocs = await Promise.all(
+      numberDocs.map(async (numDoc) => {
+        if (!numDoc?.reservationId) return null;
+        const rSnap = await getDocFromServer(doc(db, 'reservations', numDoc.reservationId));
+        return rSnap.exists() ? (rSnap.data() as Reservation) : null;
+      })
+    );
+
+    const verifiedWinners = validateAndBuildDrawWinners([
+      {
+        rank: 1,
+        rawCode: draw.winners[0].winningNumber,
+        prizeTitle: draw.winners[0].prizeTitle,
+        numberDoc: numberDocs[0],
+        reservationDoc: reservationDocs[0],
+      },
+      {
+        rank: 2,
+        rawCode: draw.winners[1].winningNumber,
+        prizeTitle: draw.winners[1].prizeTitle,
+        numberDoc: numberDocs[1],
+        reservationDoc: reservationDocs[1],
+      },
+      {
+        rank: 3,
+        rawCode: draw.winners[2].winningNumber,
+        prizeTitle: draw.winners[2].prizeTitle,
+        numberDoc: numberDocs[2],
+        reservationDoc: reservationDocs[2],
+      },
+    ]);
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'drawResults', 'main'), {
       ...draw,
+      winners: verifiedWinners,
       drawnAt: serverTimestamp(),
       drawnByUid: admin.uid,
       drawnByEmail: admin.email,
@@ -905,11 +1034,14 @@ export async function publishDrawResults(
       actorUid: admin.uid,
       actorEmail: admin.email,
       targetId: 'drawResults/main',
-      details: `Apuração registrada (${draw.method}): 1º=${draw.winners[0].winningNumber}, 2º=${draw.winners[1].winningNumber}, 3º=${draw.winners[2].winningNumber}.`,
+      details: `Apuração registrada (${draw.method}): 1º=${verifiedWinners[0].winningNumber}, 2º=${verifiedWinners[1].winningNumber}, 3º=${verifiedWinners[2].winningNumber}.`,
       createdAt: serverTimestamp(),
     });
     await batch.commit();
   } catch (error) {
+    if (error instanceof Error && !error.message.includes('Missing or insufficient permissions')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'drawResults/main');
   }
 }
