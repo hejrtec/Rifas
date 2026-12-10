@@ -191,6 +191,7 @@ export function AdminPanel({
   const [nextRafflePurpose, setNextRafflePurpose] = useState('');
   const [startingNewRaffle, setStartingNewRaffle] = useState(false);
   const [newRaffleError, setNewRaffleError] = useState('');
+  const [showArchivedAudit, setShowArchivedAudit] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
 
@@ -290,9 +291,14 @@ export function AdminPanel({
     const unsubLogs = onSnapshot(
       logQuery,
       (snap) => {
-        setAuditLogs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }))
-        );
+        const docs = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }))
+          .sort(
+            (a, b) =>
+              (b.createdAt ? b.createdAt.toMillis() : Number.MAX_SAFE_INTEGER) -
+              (a.createdAt ? a.createdAt.toMillis() : Number.MAX_SAFE_INTEGER)
+          );
+        setAuditLogs(docs);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'auditLogs');
@@ -710,11 +716,17 @@ export function AdminPanel({
     };
   };
 
-  const currentCycleAuditLogs = useMemo(() => {
+  const { currentCycleAuditLogs, archivedAuditLogs } = useMemo(() => {
     const resetIdx = auditLogs.findIndex(
       (l) => l.action === 'NEW_RAFFLE_STARTED' || l.action === 'DEMO_RESET'
     );
-    return resetIdx === -1 ? auditLogs : auditLogs.slice(0, resetIdx);
+    if (resetIdx === -1) {
+      return { currentCycleAuditLogs: auditLogs, archivedAuditLogs: [] as AuditLog[] };
+    }
+    return {
+      currentCycleAuditLogs: auditLogs.slice(0, resetIdx),
+      archivedAuditLogs: auditLogs.slice(resetIdx),
+    };
   }, [auditLogs]);
 
   const latestConsolidationLog = useMemo(
@@ -735,6 +747,7 @@ export function AdminPanel({
     setWin3('');
     setDrawMethodRef('');
     setRectificationNote('');
+    setShowArchivedAudit(false);
   };
 
   const handleOpenNewRafflePanel = () => {
@@ -776,7 +789,7 @@ export function AdminPanel({
       setAuditOkChecked(false);
       setActionBanner({
         type: 'ok',
-        text: `Nova rifa iniciada com sucesso! Grade de 200 números disponível, ${result.deletedReservations} registro(s) de compradores, valores e apuração anterior (${result.previousWinnersSummary}) zerados com histórico preservado na Auditoria.`,
+        text: `Nova rifa iniciada com sucesso! Grade de 200 números disponível, lista de compradores (${result.deletedReservations} registro(s)), valores, apuração anterior (${result.previousWinnersSummary}) e auditoria da campanha atual zerados.`,
       });
     } catch (err) {
       setNewRaffleError(extractFriendlyFirestoreError(err));
@@ -1250,7 +1263,7 @@ export function AdminPanel({
                           });
                           clearLocalCycleUiState();
                         },
-                        'Grade demo, lista de compradores, reservas, valores e apuração de demonstração zerados com sucesso.'
+                        'Grade demo, lista de compradores, reservas, valores, apuração e auditoria atual zerados com sucesso.'
                       )
                     }
                     className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#D4AF37]/40 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -1282,7 +1295,7 @@ export function AdminPanel({
                       Iniciar Nova Rifa (Encerramento da Campanha Atual)
                     </h3>
                     <p className="text-xs text-[#4A6569] mt-0.5">
-                      Zera os 200 números, a lista de compradores/reservas, os valores arrecadados e o resultado anterior, preservando todo o histórico na aba Auditoria.
+                      Zera os 200 números, a lista de compradores/reservas, os valores arrecadados, o resultado anterior e a auditoria da campanha atual para iniciar uma nova rifa.
                     </p>
                   </div>
                 </div>
@@ -1335,7 +1348,8 @@ export function AdminPanel({
                     <p className="text-[#4A6569]">
                       Dados atuais: <strong>{reservations.length} reserva(s)</strong> ·{' '}
                       <strong>{kpis.paid} pago(s)</strong> ·{' '}
-                      <strong>{formatBRL(kpis.totalConfirmedRevenue)}</strong> confirmados.
+                      <strong>{formatBRL(kpis.totalConfirmedRevenue)}</strong> confirmados ·{' '}
+                      <strong>{currentCycleAuditLogs.length} evento(s)</strong> na auditoria.
                     </p>
                     <p className="text-[#4A6569]">
                       {latestConsolidationLog
@@ -1387,7 +1401,7 @@ export function AdminPanel({
                     className="mt-0.5 w-4 h-4 accent-[#07565F]"
                   />
                   <span>
-                    <strong>Dou OK na auditoria:</strong> confirmo que a rifa anterior foi encerrada, auditada e teve seus números sorteados registrados, autorizando zerar a grade de 200 números, compradores, reservas, valores e o resultado anterior para iniciar uma nova rifa.
+                    <strong>Dou OK na auditoria:</strong> confirmo que a rifa anterior foi encerrada, auditada e teve seus números sorteados registrados, autorizando zerar a grade de 200 números, compradores, reservas, valores, o resultado anterior e a auditoria da rifa atual para iniciar uma nova rifa.
                   </span>
                 </label>
 
@@ -2859,32 +2873,72 @@ export function AdminPanel({
 
       {/* TAB 6: AUDIT LOGS */}
       {tab === 'audit' && (
-        <div className="border border-slate-200 rounded-2xl bg-white overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#07565F]" />
-            <h2 className="text-base font-semibold text-[#0C2326]">
-              Registro Imutável de Auditoria
-            </h2>
-          </div>
-          <div className="divide-y divide-slate-100">
-            {auditLogs.map((log) => (
-              <div key={log.id} className="px-5 py-3.5 text-xs space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-[#07565F]">{log.action}</span>
-                  <span className="text-[#4A6569] tabular-nums">
-                    {log.createdAt ? formatDateTimeBR(log.createdAt.toDate()) : '-'}
-                  </span>
-                </div>
-                <p className="text-[#0C2326]">{log.details}</p>
-                <p className="text-[#4A6569]">Responsável: {log.actorEmail}</p>
+        <div className="space-y-4">
+          <div className="border border-slate-200 rounded-2xl bg-white overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#07565F]" />
+                <h2 className="text-base font-semibold text-[#0C2326]">
+                  Auditoria da Campanha Atual ({currentCycleAuditLogs.length})
+                </h2>
               </div>
-            ))}
-            {auditLogs.length === 0 && (
-              <p className="p-6 text-center text-sm text-[#4A6569]">
-                Nenhum evento registrado até o momento.
-              </p>
-            )}
+              {archivedAuditLogs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowArchivedAudit((prev) => !prev)}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#D4AF37]/25 border border-[#D4AF37] text-[#0C2326] text-xs font-semibold hover:bg-[#D4AF37]/40 cursor-pointer"
+                >
+                  {showArchivedAudit
+                    ? 'Ocultar histórico de rifas encerradas'
+                    : `Ver histórico encerrado (${archivedAuditLogs.length})`}
+                </button>
+              )}
+            </div>
+            <div className="divide-y divide-slate-100">
+              {currentCycleAuditLogs.map((log) => (
+                <div key={log.id} className="px-5 py-3.5 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-[#07565F]">{log.action}</span>
+                    <span className="text-[#4A6569] tabular-nums">
+                      {log.createdAt ? formatDateTimeBR(log.createdAt.toDate()) : '-'}
+                    </span>
+                  </div>
+                  <p className="text-[#0C2326]">{log.details}</p>
+                  <p className="text-[#4A6569]">Responsável: {log.actorEmail}</p>
+                </div>
+              ))}
+              {currentCycleAuditLogs.length === 0 && (
+                <p className="p-6 text-center text-sm text-[#4A6569]">
+                  Nenhum evento registrado na campanha atual até o momento.
+                </p>
+              )}
+            </div>
           </div>
+
+          {showArchivedAudit && archivedAuditLogs.length > 0 && (
+            <div className="border border-slate-200 rounded-2xl bg-white overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-[#F8FAFB] flex items-center gap-2">
+                <History className="w-4 h-4 text-[#4A6569]" />
+                <h3 className="text-sm font-semibold text-[#0C2326]">
+                  Histórico Imutável de Campanhas Encerradas
+                </h3>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {archivedAuditLogs.map((log) => (
+                  <div key={log.id} className="px-5 py-3.5 text-xs space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#07565F]">{log.action}</span>
+                      <span className="text-[#4A6569] tabular-nums">
+                        {log.createdAt ? formatDateTimeBR(log.createdAt.toDate()) : '-'}
+                      </span>
+                    </div>
+                    <p className="text-[#0C2326]">{log.details}</p>
+                    <p className="text-[#4A6569]">Responsável: {log.actorEmail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
       <PrizeImageModal
