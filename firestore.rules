@@ -129,10 +129,11 @@ service cloud.firestore {
         (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 500)) &&
         (!('regulationText' in data) || (data.regulationText is string && data.regulationText.size() <= 6000)) &&
         (!('drawMethodText' in data) || (data.drawMethodText is string && data.drawMethodText.size() <= 600)) &&
-        data.prizes is list && data.prizes.size() == 3 &&
+        data.prizes is list && (data.prizes.size() == 3 || data.prizes.size() == 4) &&
         isValidPrizeItem(data.prizes[0], 1) &&
         isValidPrizeItem(data.prizes[1], 2) &&
         isValidPrizeItem(data.prizes[2], 3) &&
+        (data.prizes.size() < 4 || isValidPrizeItem(data.prizes[3], 4)) &&
         data.demoMode is bool &&
         (!('legalCompliance' in data) || data.legalCompliance is map) &&
         data.campaignClosed is bool &&
@@ -148,7 +149,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'imageId', 'dataUrl', 'mimeType', 'width', 'height', 'byteSize', 'updatedAt', 'updatedByEmail'
         ]) &&
-        data.imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'] &&
+        data.imageId in ['logo', 'prize_1', 'prize_2', 'prize_3', 'prize_4'] &&
         data.dataUrl is string &&
         data.dataUrl.size() >= 20 &&
         data.dataUrl.size() <= 450000 &&
@@ -229,7 +230,7 @@ service cloud.firestore {
       return item is map &&
         item.keys().hasAll(['rank', 'prizeTitle', 'winningNumber', 'winnerDisplayName']) &&
         item.keys().hasOnly(['rank', 'prizeTitle', 'winningNumber', 'winnerDisplayName']) &&
-        item.rank in [1, 2, 3] &&
+        item.rank in [1, 2, 3, 4] &&
         item.prizeTitle is string && item.prizeTitle.size() >= 1 && item.prizeTitle.size() <= 200 &&
         isValidNumberCode(item.winningNumber) &&
         item.winnerDisplayName is string && item.winnerDisplayName.size() >= 2 && item.winnerDisplayName.size() <= 120 &&
@@ -243,13 +244,19 @@ service cloud.firestore {
         data.locked is bool &&
         data.method is string && data.method.size() >= 3 && data.method.size() <= 200 &&
         (!('methodReference' in data) || (data.methodReference is string && data.methodReference.size() <= 200)) &&
-        data.winners is list && data.winners.size() == 3 &&
+        data.winners is list && (data.winners.size() == 3 || data.winners.size() == 4) &&
         isValidDrawWinner(data.winners[0]) &&
         isValidDrawWinner(data.winners[1]) &&
         isValidDrawWinner(data.winners[2]) &&
+        (data.winners.size() < 4 || isValidDrawWinner(data.winners[3])) &&
         data.winners[0].winningNumber != data.winners[1].winningNumber &&
         data.winners[0].winningNumber != data.winners[2].winningNumber &&
         data.winners[1].winningNumber != data.winners[2].winningNumber &&
+        (data.winners.size() < 4 || (
+          data.winners[0].winningNumber != data.winners[3].winningNumber &&
+          data.winners[1].winningNumber != data.winners[3].winningNumber &&
+          data.winners[2].winningNumber != data.winners[3].winningNumber
+        )) &&
         data.drawnAt is timestamp &&
         data.drawnByUid is string && data.drawnByUid.size() >= 1 && data.drawnByUid.size() <= 128 &&
         data.drawnByEmail is string && data.drawnByEmail.size() >= 3 && data.drawnByEmail.size() <= 120 &&
@@ -306,14 +313,14 @@ service cloud.firestore {
 
     // Separate documents for compressed campaign logo & prize images (no PII)
     match /campaignImages/{imageId} {
-      allow get: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'];
+      allow get: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3', 'prize_4'];
       allow list: if true;
-      allow create, update: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'] &&
+      allow create, update: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3', 'prize_4'] &&
         isValidCampaignImage(incoming()) &&
         isAdmin() &&
         incoming().imageId == imageId &&
         incoming().updatedAt == request.time;
-      allow delete: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3'] && isAdmin();
+      allow delete: if imageId in ['logo', 'prize_1', 'prize_2', 'prize_3', 'prize_4'] && isAdmin();
     }
 
     // Public 200-number grid (NO PII)

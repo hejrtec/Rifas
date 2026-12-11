@@ -1,4 +1,5 @@
-import type { CampaignConfig, CampaignImageDoc, CampaignImageId } from '../types/raffle';
+import { DEFAULT_CAMPAIGN_CONFIG } from './defaultCampaign';
+import type { CampaignConfig, CampaignImageDoc, CampaignImageId, PrizeItem } from '../types/raffle';
 
 export interface CompressedImageResult {
   imageId: CampaignImageId;
@@ -122,22 +123,18 @@ export function resolveCampaignWithImages(
   campaign: CampaignConfig,
   cloudImages: Partial<Record<CampaignImageId, CampaignImageDoc>>
 ): CampaignConfig {
+  const resolvePrize = (idx: 0 | 1 | 2 | 3): PrizeItem => {
+    const base = campaign.prizes[idx] ?? DEFAULT_CAMPAIGN_CONFIG.prizes[idx];
+    return {
+      ...base,
+      rank: (idx + 1) as 1 | 2 | 3 | 4,
+      imageUrl: resolveCampaignImage(base?.imageUrl, cloudImages),
+    };
+  };
+
   return {
     ...campaign,
     logoUrl: resolveCampaignImage(campaign.logoUrl, cloudImages),
-    prizes: [
-      {
-        ...campaign.prizes[0],
-        imageUrl: resolveCampaignImage(campaign.prizes[0]?.imageUrl, cloudImages),
-      },
-      {
-        ...campaign.prizes[1],
-        imageUrl: resolveCampaignImage(campaign.prizes[1]?.imageUrl, cloudImages),
-      },
-      {
-        ...campaign.prizes[2],
-        imageUrl: resolveCampaignImage(campaign.prizes[2]?.imageUrl, cloudImages),
-      },
-    ],
+    prizes: [resolvePrize(0), resolvePrize(1), resolvePrize(2), resolvePrize(3)],
   };
 }

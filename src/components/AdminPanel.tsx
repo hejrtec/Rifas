@@ -170,6 +170,7 @@ export function AdminPanel({
   const [win1, setWin1] = useState(drawResult?.winners?.[0]?.winningNumber || '');
   const [win2, setWin2] = useState(drawResult?.winners?.[1]?.winningNumber || '');
   const [win3, setWin3] = useState(drawResult?.winners?.[2]?.winningNumber || '');
+  const [win4, setWin4] = useState(drawResult?.winners?.[3]?.winningNumber || '');
   const [rectificationNote, setRectificationNote] = useState('');
   const [publishingDraw, setPublishingDraw] = useState(false);
   const [drawFeedback, setDrawFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -216,12 +217,14 @@ export function AdminPanel({
       setWin1(drawResult.winners[0]?.winningNumber || '');
       setWin2(drawResult.winners[1]?.winningNumber || '');
       setWin3(drawResult.winners[2]?.winningNumber || '');
+      setWin4(drawResult.winners[3]?.winningNumber || '');
     } else {
       setDrawMethod(campaign.drawMethodText || 'Loteria Federal (3 últimos algarismos)');
       setDrawMethodRef('');
       setWin1('');
       setWin2('');
       setWin3('');
+      setWin4('');
       setRectificationNote('');
     }
   }, [drawResult, campaign.drawMethodText]);
@@ -507,8 +510,14 @@ export function AdminPanel({
         if (imageId === 'logo') {
           return { ...prev, logoUrl: cloudRef };
         }
-        const prizeIdx = imageId === 'prize_1' ? 0 : imageId === 'prize_2' ? 1 : 2;
-        const nextPrizes = [...prev.prizes] as CampaignConfig['prizes'];
+        const prizeIdx =
+          imageId === 'prize_1' ? 0 : imageId === 'prize_2' ? 1 : imageId === 'prize_3' ? 2 : 3;
+        const nextPrizes = [
+          prev.prizes[0] || DEFAULT_CAMPAIGN_CONFIG.prizes[0],
+          prev.prizes[1] || DEFAULT_CAMPAIGN_CONFIG.prizes[1],
+          prev.prizes[2] || DEFAULT_CAMPAIGN_CONFIG.prizes[2],
+          prev.prizes[3] || DEFAULT_CAMPAIGN_CONFIG.prizes[3],
+        ] as CampaignConfig['prizes'];
         nextPrizes[prizeIdx] = { ...nextPrizes[prizeIdx], imageUrl: cloudRef };
         return { ...prev, prizes: nextPrizes };
       });
@@ -536,8 +545,14 @@ export function AdminPanel({
       if (imageId === 'logo') {
         return { ...prev, logoUrl: nextUrl };
       }
-      const prizeIdx = imageId === 'prize_1' ? 0 : imageId === 'prize_2' ? 1 : 2;
-      const nextPrizes = [...prev.prizes] as CampaignConfig['prizes'];
+      const prizeIdx =
+        imageId === 'prize_1' ? 0 : imageId === 'prize_2' ? 1 : imageId === 'prize_3' ? 2 : 3;
+      const nextPrizes = [
+        prev.prizes[0] || DEFAULT_CAMPAIGN_CONFIG.prizes[0],
+        prev.prizes[1] || DEFAULT_CAMPAIGN_CONFIG.prizes[1],
+        prev.prizes[2] || DEFAULT_CAMPAIGN_CONFIG.prizes[2],
+        prev.prizes[3] || DEFAULT_CAMPAIGN_CONFIG.prizes[3],
+      ] as CampaignConfig['prizes'];
       nextPrizes[prizeIdx] = { ...nextPrizes[prizeIdx], imageUrl: nextUrl };
       return { ...prev, prizes: nextPrizes };
     });
@@ -636,6 +651,7 @@ export function AdminPanel({
       win1,
       win2,
       win3,
+      win4,
       ...(drawResult?.winners?.map((w) => w.winningNumber) ?? []),
     ];
     const neededResIds = new Set<string>();
@@ -676,7 +692,7 @@ export function AdminPanel({
     return () => {
       active = false;
     };
-  }, [user, isAuthorizedAdmin, win1, win2, win3, drawResult, numbers, reservations, extraPaidReservations]);
+  }, [user, isAuthorizedAdmin, win1, win2, win3, win4, drawResult, numbers, reservations, extraPaidReservations]);
 
   const resolveWinnerForNumber = (rawCode: string) => {
     const clean = normalizeDrawCode(rawCode);
@@ -745,6 +761,7 @@ export function AdminPanel({
     setWin1('');
     setWin2('');
     setWin3('');
+    setWin4('');
     setDrawMethodRef('');
     setRectificationNote('');
     setShowArchivedAudit(false);
@@ -763,9 +780,9 @@ export function AdminPanel({
     setNewRaffleError('');
     setActionBanner(null);
 
-    if (!drawResult?.published || drawResult.winners.length !== 3) {
+    if (!drawResult?.published || drawResult.winners.length < 3) {
       setNewRaffleError(
-        'Registre primeiro os 3 números sorteados na aba Apuração e Resultados antes de iniciar uma nova rifa.'
+        'Registre primeiro os números sorteados na aba Apuração e Resultados antes de iniciar uma nova rifa.'
       );
       return;
     }
@@ -920,6 +937,7 @@ export function AdminPanel({
     const r1 = resolveWinnerForNumber(win1);
     const r2 = resolveWinnerForNumber(win2);
     const r3 = resolveWinnerForNumber(win3);
+    const r4 = resolveWinnerForNumber(win4);
 
     let verifiedWinners;
     try {
@@ -944,6 +962,13 @@ export function AdminPanel({
           prizeTitle: campaign.prizes[2].title || '3º Prêmio',
           numberDoc: r3.numDoc,
           reservationDoc: r3.matchedRes,
+        },
+        {
+          rank: 4,
+          rawCode: win4,
+          prizeTitle: campaign.prizes[3]?.title || '4º Prêmio',
+          numberDoc: r4.numDoc,
+          reservationDoc: r4.matchedRes,
         },
       ]);
     } catch (validationErr) {
@@ -1303,20 +1328,20 @@ export function AdminPanel({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                   <div
                     className={`rounded-xl border p-3.5 space-y-1.5 ${
-                      drawResult?.published && drawResult.winners?.length === 3
+                      drawResult?.published && drawResult.winners?.length >= 3
                         ? 'bg-emerald-50 border-emerald-200'
                         : 'bg-rose-50 border-rose-200'
                     }`}
                   >
                     <p className="font-semibold text-[#0C2326] flex items-center gap-1.5">
-                      {drawResult?.published && drawResult.winners?.length === 3 ? (
+                      {drawResult?.published && drawResult.winners?.length >= 3 ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                       ) : (
                         <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
                       )}
                       1. Números sorteados registrados
                     </p>
-                    {drawResult?.published && drawResult.winners?.length === 3 ? (
+                    {drawResult?.published && drawResult.winners?.length >= 3 ? (
                       <p className="text-emerald-900">
                         Apuração concluída:{' '}
                         <strong>
@@ -1327,7 +1352,7 @@ export function AdminPanel({
                     ) : (
                       <div className="space-y-2">
                         <p className="text-rose-800">
-                          É obrigatório registrar os 3 números sorteados antes de iniciar uma nova rifa.
+                          É obrigatório registrar os números sorteados antes de iniciar uma nova rifa.
                         </p>
                         <button
                           type="button"
@@ -1419,7 +1444,7 @@ export function AdminPanel({
                     type="button"
                     disabled={
                       !drawResult?.published ||
-                      drawResult.winners?.length !== 3 ||
+                      (drawResult.winners?.length ?? 0) < 3 ||
                       !auditOkChecked ||
                       startingNewRaffle ||
                       !isConnected
@@ -1839,21 +1864,21 @@ export function AdminPanel({
             </div>
           </div>
 
-          {/* Section 2: Three Prizes */}
+          {/* Section 2: Four Prizes */}
           <div className="border border-slate-200 rounded-2xl p-5 sm:p-6 bg-white space-y-4">
             <div>
               <h2 className="text-lg font-display font-semibold text-[#0C2326]">
-                2. Configuração dos Três Prêmios
+                2. Configuração dos Quatro Prêmios
               </h2>
               <p className="text-xs text-[#4A6569] mt-0.5">
                 Edite nome, descrição e imagem por URL externa ou enviando uma foto do computador/celular (comprimida automaticamente no Firestore).
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
               {draftConfig.prizes.map((prize, idx) => {
                 const imgId: CampaignImageId =
-                  idx === 0 ? 'prize_1' : idx === 1 ? 'prize_2' : 'prize_3';
+                  idx === 0 ? 'prize_1' : idx === 1 ? 'prize_2' : idx === 2 ? 'prize_3' : 'prize_4';
                 const defaultImg = DEFAULT_CAMPAIGN_CONFIG.prizes[idx]?.imageUrl || '';
                 const previewSrc = resolvePreviewImage(prize.imageUrl, imgId);
 
@@ -2671,12 +2696,13 @@ export function AdminPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {(() => {
                 const slots = [
                   { rank: 1 as const, val: win1, setVal: setWin1, prize: campaign.prizes[0] },
                   { rank: 2 as const, val: win2, setVal: setWin2, prize: campaign.prizes[1] },
                   { rank: 3 as const, val: win3, setVal: setWin3, prize: campaign.prizes[2] },
+                  { rank: 4 as const, val: win4, setVal: setWin4, prize: campaign.prizes[3] },
                 ];
                 const normalizedList = slots.map((s) => normalizeDrawCode(s.val));
 
@@ -2693,7 +2719,7 @@ export function AdminPanel({
                       className="border border-slate-200 rounded-xl p-4 bg-[#F8FAFB] space-y-3"
                     >
                       <p className="text-xs font-semibold text-[#9A7B16]">
-                        {slot.rank}º Prêmio — {slot.prize.title || `${slot.rank}º Prêmio`}
+                        {slot.rank}º Prêmio — {slot.prize?.title || `${slot.rank}º Prêmio`}
                       </p>
                       <input
                         type="text"
@@ -2823,7 +2849,7 @@ export function AdminPanel({
                   Na página pública e na tela Live são exibidos apenas o número contemplado e o nome resumido. Nome completo e WhatsApp permanecem restritos a este painel.
                 </p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {drawResult.winners.map((w) => {
                   const info = resolveWinnerForNumber(w.winningNumber);
                   return (

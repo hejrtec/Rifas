@@ -18,7 +18,7 @@ export function LiveDrawScreen({ campaign, drawResult, onExit }: LiveDrawScreenP
   };
 
   const revealAll = () => {
-    setRevealedRanks([3, 2, 1]);
+    setRevealedRanks([4, 3, 2, 1]);
   };
 
   const hideAll = () => {
@@ -95,12 +95,12 @@ export function LiveDrawScreen({ campaign, drawResult, onExit }: LiveDrawScreenP
               Aguardando registro oficial da apuração
             </h2>
             <p className="text-sm text-white/80 leading-relaxed">
-              Quando a administração registrar os números contemplados no painel administrativo, a revelação dos 3 prêmios aparecerá aqui automaticamente.
+              Quando a administração registrar os números contemplados no painel administrativo, a revelação dos 4 prêmios aparecerá aqui automaticamente.
             </p>
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {orderedPrizes.map((prize) => {
                 const winner = drawResult.winners.find((w) => w.rank === prize.rank);
                 const isRevealed = revealedRanks.includes(prize.rank);

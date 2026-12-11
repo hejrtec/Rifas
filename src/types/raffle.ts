@@ -3,10 +3,10 @@ import type { Timestamp } from 'firebase/firestore';
 export type NumberStatus = 'available' | 'reserved' | 'pending_review' | 'paid';
 export type ReservationStatus = 'reserved' | 'pending_review' | 'paid' | 'cancelled' | 'expired';
 export type PixKeyType = 'cpf' | 'cnpj' | 'email' | 'phone' | 'random';
-export type CampaignImageId = 'logo' | 'prize_1' | 'prize_2' | 'prize_3';
+export type CampaignImageId = 'logo' | 'prize_1' | 'prize_2' | 'prize_3' | 'prize_4';
 
 export interface PrizeItem {
-  rank: 1 | 2 | 3;
+  rank: 1 | 2 | 3 | 4;
   title: string;
   description: string;
   imageUrl: string;
@@ -34,7 +34,7 @@ export interface CampaignConfig {
   instagramUrl?: string;
   regulationText?: string;
   drawMethodText?: string;
-  prizes: [PrizeItem, PrizeItem, PrizeItem];
+  prizes: [PrizeItem, PrizeItem, PrizeItem, PrizeItem];
   demoMode: boolean;
   legalCompliance?: LegalComplianceChecklist;
   campaignClosed: boolean;
@@ -110,7 +110,7 @@ export interface ParticipantLookup {
 }
 
 export interface DrawWinnerItem {
-  rank: 1 | 2 | 3;
+  rank: 1 | 2 | 3 | 4;
   prizeTitle: string;
   winningNumber: string;
   winnerDisplayName: string;
@@ -121,7 +121,7 @@ export interface DrawResult {
   locked: boolean;
   method: string;
   methodReference?: string;
-  winners: [DrawWinnerItem, DrawWinnerItem, DrawWinnerItem];
+  winners: DrawWinnerItem[];
   drawnAt?: Timestamp;
   drawnByUid: string;
   drawnByEmail: string;

@@ -47,6 +47,13 @@ export const DEFAULT_CAMPAIGN_CONFIG: CampaignConfig = {
         'Kit especial comemorativo e vale-experiência oferecido pelos apoiadores da casa.',
       imageUrl: '/src/assets/images/prize_third_voucher_1796831292710.jpg',
     },
+    {
+      rank: 4,
+      title: '4º Prêmio — Prêmio Especial Solidário',
+      description:
+        'Brinde especial oferecido pelos apoiadores em prol da campanha do Ilê Ìṣọ̀kan.',
+      imageUrl: '',
+    },
   ],
   demoMode: true,
   legalCompliance: {

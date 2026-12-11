@@ -435,7 +435,7 @@ export function ParticipantView({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {drawResult.winners.map((w) => (
                 <div
                   key={w.rank}
@@ -456,7 +456,7 @@ export function ParticipantView({
         </section>
       )}
 
-      {/* 3 Prizes Showcase */}
+      {/* 4 Prizes Showcase */}
       <section id="premios" className="max-w-6xl mx-auto px-4 sm:px-6 py-12 border-b border-slate-200/80">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-7">
           <div>
@@ -464,15 +464,15 @@ export function ParticipantView({
               Premiação
             </p>
             <h2 className="text-2xl sm:text-3xl font-display font-semibold text-[#0C2326]">
-              Os Três Prêmios da Campanha
+              Os Quatro Prêmios da Campanha
             </h2>
           </div>
           <p className="text-sm text-[#4A6569]">
-            Três chances de contemplação com o mesmo número escolhido.
+            Quatro chances de contemplação com o mesmo número escolhido.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 items-stretch">
           {campaign.prizes.map((prize) => (
             <article
               key={prize.rank}

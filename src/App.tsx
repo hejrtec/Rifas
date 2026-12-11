@@ -143,12 +143,16 @@ export default function App() {
         }
         if (snap.exists()) {
           const data = snap.data() as CampaignConfig;
+          const rawPrizes = Array.isArray(data.prizes) ? data.prizes : [];
+          const normalizedPrizes: CampaignConfig['prizes'] = [
+            rawPrizes[0] ?? DEFAULT_CAMPAIGN_CONFIG.prizes[0],
+            rawPrizes[1] ?? DEFAULT_CAMPAIGN_CONFIG.prizes[1],
+            rawPrizes[2] ?? DEFAULT_CAMPAIGN_CONFIG.prizes[2],
+            rawPrizes[3] ?? DEFAULT_CAMPAIGN_CONFIG.prizes[3],
+          ];
           setCampaign({
             ...data,
-            prizes:
-              Array.isArray(data.prizes) && data.prizes.length === 3
-                ? data.prizes
-                : DEFAULT_CAMPAIGN_CONFIG.prizes,
+            prizes: normalizedPrizes,
           });
         }
       },

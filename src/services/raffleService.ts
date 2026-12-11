@@ -108,6 +108,18 @@ export function sanitizeCampaignPayload(
       description: (config.prizes?.[2]?.description || '').trim().slice(0, 1000),
       imageUrl: (config.prizes?.[2]?.imageUrl || '').trim().slice(0, 2000),
     },
+    {
+      rank: 4,
+      title: (config.prizes?.[3]?.title ?? DEFAULT_CAMPAIGN_CONFIG.prizes[3].title)
+        .trim()
+        .slice(0, 200),
+      description: (
+        config.prizes?.[3]?.description ?? DEFAULT_CAMPAIGN_CONFIG.prizes[3].description
+      )
+        .trim()
+        .slice(0, 1000),
+      imageUrl: (config.prizes?.[3]?.imageUrl || '').trim().slice(0, 2000),
+    },
   ];
 
   const instagramHandle = (config.instagramHandle || '').trim().slice(0, 100);
@@ -382,9 +394,9 @@ export async function startNewRaffleInCloud(params: {
     }
 
     const drawData = drawSnap.data() as DrawResult;
-    if (!drawData.published || !Array.isArray(drawData.winners) || drawData.winners.length !== 3) {
+    if (!drawData.published || !Array.isArray(drawData.winners) || drawData.winners.length < 3) {
       throw new Error(
-        'Para iniciar uma nova rifa, é necessário concluir primeiro a apuração oficial com os 3 números sorteados.'
+        'Para iniciar uma nova rifa, é necessário concluir primeiro a apuração oficial com os números sorteados.'
       );
     }
 
@@ -1204,29 +1216,19 @@ export async function publishDrawResults(
       })
     );
 
-    const verifiedWinners = validateAndBuildDrawWinners([
-      {
-        rank: 1,
-        rawCode: draw.winners[0].winningNumber,
-        prizeTitle: draw.winners[0].prizeTitle,
-        numberDoc: numberDocs[0],
-        reservationDoc: reservationDocs[0],
-      },
-      {
-        rank: 2,
-        rawCode: draw.winners[1].winningNumber,
-        prizeTitle: draw.winners[1].prizeTitle,
-        numberDoc: numberDocs[1],
-        reservationDoc: reservationDocs[1],
-      },
-      {
-        rank: 3,
-        rawCode: draw.winners[2].winningNumber,
-        prizeTitle: draw.winners[2].prizeTitle,
-        numberDoc: numberDocs[2],
-        reservationDoc: reservationDocs[2],
-      },
-    ]);
+    const verifiedWinners = validateAndBuildDrawWinners(
+      draw.winners.map((w, idx) => ({
+        rank: w.rank,
+        rawCode: w.winningNumber,
+        prizeTitle: w.prizeTitle,
+        numberDoc: numberDocs[idx],
+        reservationDoc: reservationDocs[idx],
+      }))
+    );
+
+    const winnersLogSummary = verifiedWinners
+      .map((w) => `${w.rank}º=${w.winningNumber}`)
+      .join(', ');
 
     const batch = writeBatch(db);
     batch.set(doc(db, 'drawResults', 'main'), {
@@ -1242,7 +1244,7 @@ export async function publishDrawResults(
       actorUid: admin.uid,
       actorEmail: admin.email,
       targetId: 'drawResults/main',
-      details: `Apuração registrada (${draw.method}): 1º=${verifiedWinners[0].winningNumber}, 2º=${verifiedWinners[1].winningNumber}, 3º=${verifiedWinners[2].winningNumber}.`,
+      details: `Apuração registrada (${draw.method}): ${winnersLogSummary}.`.slice(0, 600),
       createdAt: serverTimestamp(),
     });
     await batch.commit();

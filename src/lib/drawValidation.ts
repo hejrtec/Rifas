@@ -24,7 +24,7 @@ export function getNumberStatusLabel(status?: NumberStatus): string {
 }
 
 export interface DrawSlotVerificationInput {
-  rank: 1 | 2 | 3;
+  rank: 1 | 2 | 3 | 4;
   rawCode: string;
   prizeTitle: string;
   numberDoc?: RaffleNumber | null;
@@ -32,8 +32,11 @@ export interface DrawSlotVerificationInput {
 }
 
 export function validateAndBuildDrawWinners(
-  slots: [DrawSlotVerificationInput, DrawSlotVerificationInput, DrawSlotVerificationInput]
-): [DrawWinnerItem, DrawWinnerItem, DrawWinnerItem] {
+  slots: DrawSlotVerificationInput[]
+): DrawWinnerItem[] {
+  if (slots.length < 3 || slots.length > 4) {
+    throw new Error('Quantidade inválida de premiações para registro da apuração.');
+  }
   const normalizedCodes: string[] = [];
 
   for (const slot of slots) {
@@ -44,13 +47,13 @@ export function validateAndBuildDrawWinners(
     normalizedCodes.push(clean);
   }
 
-  if (new Set(normalizedCodes).size !== 3) {
+  if (new Set(normalizedCodes).size !== slots.length) {
     throw new Error(
-      'Não é permitido repetir o mesmo número em premiações diferentes. Informe 3 números distintos.'
+      `Não é permitido repetir o mesmo número em premiações diferentes. Informe ${slots.length} números distintos.`
     );
   }
 
-  const built: DrawWinnerItem[] = slots.map((slot, idx) => {
+  return slots.map((slot, idx) => {
     const code = normalizedCodes[idx];
     const numDoc = slot.numberDoc;
     const resDoc = slot.reservationDoc;
@@ -86,6 +89,4 @@ export function validateAndBuildDrawWinners(
       winnerDisplayName: maskDisplayNameForLive(resDoc.fullName),
     };
   });
-
-  return [built[0], built[1], built[2]];
 }

@@ -45,7 +45,7 @@
       "description": "Documento separado para armazenamento de imagem comprimida da logomarca ou prêmio",
       "type": "object",
       "properties": {
-        "imageId": { "type": "string", "enum": ["logo", "prize_1", "prize_2", "prize_3"] },
+        "imageId": { "type": "string", "enum": ["logo", "prize_1", "prize_2", "prize_3", "prize_4"] },
         "dataUrl": { "type": "string", "minLength": 20, "maxLength": 450000 },
         "mimeType": { "type": "string", "minLength": 5, "maxLength": 40 },
         "width": { "type": "integer" },
@@ -201,7 +201,7 @@
     },
     "/campaignImages/{imageId}": {
       "schema": { "$ref": "#/entities/CampaignImage" },
-      "description": "Documentos separados para imagens comprimidas da logomarca e dos 3 prêmios"
+      "description": "Documentos separados para imagens comprimidas da logomarca e dos 4 prêmios"
     },
     "/raffleNumbers/{numberCode}": {
       "schema": { "$ref": "#/entities/RaffleNumber" },
